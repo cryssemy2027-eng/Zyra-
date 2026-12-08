@@ -1,10 +1,8 @@
 {
   "$schema": "https://railway.com/railway.schema.json",
-  "build": {
-    "builder": "RAILPACK"
-  },
+  "build": {"builder": "RAILPACK"},
   "deploy": {
-    "startCommand": "python ZYRA_V5_23_26_RAILWAY.py",
+    "startCommand": "python ZYRA_V5_23_32_RAILWAY.py",
     "healthcheckPath": "/api/health",
     "restartPolicyType": "ON_FAILURE",
     "restartPolicyMaxRetries": 10
