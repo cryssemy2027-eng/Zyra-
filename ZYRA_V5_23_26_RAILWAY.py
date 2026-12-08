@@ -4888,17 +4888,18 @@ def _zyra_v532_auth_post(self):
         reset_url=host+'/?reset_token='+token if host else ''
         smtp_host=os.environ.get('SMTP_HOST','').strip()
         smtp_user=os.environ.get('SMTP_USER','').strip()
-        smtp_pass=os.environ.get('SMTP_PASSWORD','')
+        smtp_pass=os.environ.get('SMTP_PASSWORD') or os.environ.get('SMTP_PASS','')
         smtp_from=os.environ.get('SMTP_FROM',smtp_user).strip()
         try:
-            if not (smtp_host and smtp_from and reset_url):
-                self.send_json(503,{'error':'A recuperação ainda não está configurada. Define SMTP_HOST, SMTP_USER, SMTP_PASSWORD, SMTP_FROM e ZYRA_PUBLIC_URL no Railway.'}); return
+            if not (smtp_host and smtp_user and smtp_pass and smtp_from and reset_url):
+                self.send_json(503,{'error':'A recuperação ainda não está configurada. Confirma SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD (ou SMTP_PASS), SMTP_FROM e ZYRA_PUBLIC_URL no Railway.'}); return
             msg=EmailMessage(); msg['Subject']='Recuperar palavra-passe da ZYRA'; msg['From']=smtp_from; msg['To']=email
             msg.set_content('Recebemos um pedido para alterar a palavra-passe da tua conta ZYRA.\n\nAbre esta ligação (válida por 30 minutos):\n'+reset_url+'\n\nSe não foste tu, ignora esta mensagem.')
             with smtplib.SMTP(smtp_host,int(os.environ.get('SMTP_PORT','587')),timeout=20) as server:
                 server.starttls(); server.login(smtp_user,smtp_pass); server.send_message(msg)
-        except Exception:
-            self.send_json(503,{'error':'Não foi possível enviar o e-mail. Confirma as configurações SMTP no Railway.'}); return
+        except Exception as smtp_error:
+            print('[ZYRA_PASSWORD_RESET] Falha SMTP:', type(smtp_error).__name__, str(smtp_error)[:240])
+            self.send_json(503,{'error':'Não foi possível enviar o e-mail. Verifica SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD e a palavra-passe de aplicação do Gmail.'}); return
         self.send_json(200,{'ok':True,'message':'Se existir uma conta com esse e-mail, receberás instruções.'}); return
     if self.path == '/api/auth/password-reset/confirm':
         try: payload=self.read_json()
