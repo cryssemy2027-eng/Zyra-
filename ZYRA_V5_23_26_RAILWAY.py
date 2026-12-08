@@ -4368,3 +4368,481 @@ if __name__ == "__main__":
         ThreadingHTTPServer((HOST, PORT), ZYRAHandler).serve_forever()
     except KeyboardInterrupt:
         print("\\nServidor ZYRA encerrado.")
+
+
+# ============================================================
+# ZYRA V5.23.30 — Loops comunitários, seguir perfis/páginas,
+# indicadores de novos Loops e criação/gestão básica de Páginas.
+# Migração aditiva: preserva as tabelas e os dados anteriores.
+# ============================================================
+_ZYRA_V530_INIT = init_db
+def init_db():
+    _ZYRA_V530_INIT()
+    with connect_db() as db:
+        db.executescript("""
+        CREATE TABLE IF NOT EXISTS social_follows(
+          follower_id INTEGER NOT NULL, target_user_id INTEGER NOT NULL, created_at REAL NOT NULL,
+          PRIMARY KEY(follower_id,target_user_id),
+          FOREIGN KEY(follower_id) REFERENCES auth_users(id) ON DELETE CASCADE,
+          FOREIGN KEY(target_user_id) REFERENCES auth_users(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_social_follows_target ON social_follows(target_user_id,follower_id);
+        CREATE TABLE IF NOT EXISTS social_loop_seen(
+          user_id INTEGER NOT NULL, loop_id INTEGER NOT NULL, seen_at REAL NOT NULL,
+          PRIMARY KEY(user_id,loop_id),
+          FOREIGN KEY(user_id) REFERENCES auth_users(id) ON DELETE CASCADE,
+          FOREIGN KEY(loop_id) REFERENCES social_loops(id) ON DELETE CASCADE
+        );
+        CREATE TABLE IF NOT EXISTS zyra_pages(
+          id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, category TEXT NOT NULL,
+          description TEXT NOT NULL DEFAULT '', avatar TEXT NOT NULL DEFAULT '', cover TEXT NOT NULL DEFAULT '',
+          owner_id INTEGER NOT NULL, privacy TEXT NOT NULL DEFAULT 'public', created_at REAL NOT NULL,
+          FOREIGN KEY(owner_id) REFERENCES auth_users(id) ON DELETE CASCADE
+        );
+        CREATE TABLE IF NOT EXISTS zyra_page_members(
+          page_id INTEGER NOT NULL, user_id INTEGER NOT NULL, role TEXT NOT NULL DEFAULT 'admin', joined_at REAL NOT NULL,
+          PRIMARY KEY(page_id,user_id), FOREIGN KEY(page_id) REFERENCES zyra_pages(id) ON DELETE CASCADE,
+          FOREIGN KEY(user_id) REFERENCES auth_users(id) ON DELETE CASCADE
+        );
+        CREATE TABLE IF NOT EXISTS zyra_page_follows(
+          page_id INTEGER NOT NULL, user_id INTEGER NOT NULL, created_at REAL NOT NULL,
+          PRIMARY KEY(page_id,user_id), FOREIGN KEY(page_id) REFERENCES zyra_pages(id) ON DELETE CASCADE,
+          FOREIGN KEY(user_id) REFERENCES auth_users(id) ON DELETE CASCADE
+        );
+        CREATE TABLE IF NOT EXISTS zyra_page_loops(
+          id INTEGER PRIMARY KEY AUTOINCREMENT, page_id INTEGER NOT NULL, caption TEXT NOT NULL DEFAULT '',
+          video_data TEXT NOT NULL, mime_type TEXT NOT NULL, created_at REAL NOT NULL,
+          FOREIGN KEY(page_id) REFERENCES zyra_pages(id) ON DELETE CASCADE
+        );
+        CREATE TABLE IF NOT EXISTS zyra_page_loop_seen(
+          user_id INTEGER NOT NULL, loop_id INTEGER NOT NULL, seen_at REAL NOT NULL,
+          PRIMARY KEY(user_id,loop_id), FOREIGN KEY(user_id) REFERENCES auth_users(id) ON DELETE CASCADE,
+          FOREIGN KEY(loop_id) REFERENCES zyra_page_loops(id) ON DELETE CASCADE
+        );
+        """)
+
+_ZYRA_V530_GET = ZYRAHandler.do_GET
+def _zyra_v530_get(self):
+    from urllib.parse import urlparse, parse_qs
+    parsed=urlparse(self.path); route=parsed.path; q=parse_qs(parsed.query)
+    user=self.current_user()
+    if route.startswith('/api/social/') and route in ('/api/social/loops/feed','/api/social/follows','/api/social/pages'):
+        if not user: self.send_json(401,{'error':'Inicia sessão para continuar.'}); return
+        with connect_db() as db:
+            if route == '/api/social/loops/feed':
+                rows=db.execute("""SELECT l.id,l.user_id,l.caption,l.video_data,l.mime_type,l.created_at,u.name,
+                  (SELECT state_json FROM user_states s WHERE s.user_id=u.id) profile_state,
+                  0 AS page_id,'' AS page_name,
+                  EXISTS(SELECT 1 FROM social_loop_seen v WHERE v.user_id=? AND v.loop_id=l.id) seen
+                  FROM social_loops l JOIN auth_users u ON u.id=l.user_id
+                  WHERE l.user_id=? OR (l.user_id IN (SELECT target_user_id FROM social_follows WHERE follower_id=?) AND (l.audience='public' OR (l.audience='friends' AND EXISTS(SELECT 1 FROM friendships f WHERE (f.user_low=? AND f.user_high=l.user_id) OR (f.user_high=? AND f.user_low=l.user_id)))))
+                  ORDER BY l.created_at DESC LIMIT 40""",(user['id'],user['id'],user['id'],user['id'],user['id'])).fetchall()
+                result=[]
+                for row in rows:
+                    item=dict(row)
+                    try: item['avatar']=json.loads(item.pop('profile_state') or '{}').get('avatar','')
+                    except Exception: item['avatar']=''
+                    item['time']=time.strftime('%d/%m/%Y %H:%M',time.localtime(item['created_at']))
+                    item['new_loop']=not bool(item['seen'])
+                    result.append(item)
+                page_rows=db.execute("""SELECT l.id,l.page_id,l.caption,l.video_data,l.mime_type,l.created_at,p.name,
+                  p.avatar, p.owner_id, EXISTS(SELECT 1 FROM zyra_page_loop_seen v WHERE v.user_id=? AND v.loop_id=l.id) seen
+                  FROM zyra_page_loops l JOIN zyra_pages p ON p.id=l.page_id
+                  WHERE l.page_id IN (SELECT page_id FROM zyra_page_follows WHERE user_id=?) OR p.owner_id=?
+                  ORDER BY l.created_at DESC LIMIT 40""",(user['id'],user['id'],user['id'])).fetchall()
+                for row in page_rows:
+                    item=dict(row); item['user_id']=None; item['page_name']=item.pop('name'); item['name']=item['page_name']; item['new_loop']=not bool(item['seen']); item['time']=time.strftime('%d/%m/%Y %H:%M',time.localtime(item['created_at'])); result.append(item)
+                result.sort(key=lambda x:x['created_at'],reverse=True)
+                # Indicador por perfil/página seguida: verde somente se houver Loop ainda não visto.
+                indicators=[]
+                for r in db.execute("""SELECT u.id,u.name,(SELECT state_json FROM user_states s WHERE s.user_id=u.id) profile_state,
+                    EXISTS(SELECT 1 FROM social_loops l WHERE l.user_id=u.id AND NOT EXISTS(SELECT 1 FROM social_loop_seen v WHERE v.user_id=? AND v.loop_id=l.id)) has_new
+                    FROM social_follows f JOIN auth_users u ON u.id=f.target_user_id WHERE f.follower_id=?""",(user['id'],user['id'])).fetchall():
+                    try: av=json.loads(r['profile_state'] or '{}').get('avatar','')
+                    except Exception: av=''
+                    indicators.append({'kind':'user','id':r['id'],'name':r['name'],'avatar':av,'has_new':bool(r['has_new'])})
+                for r in db.execute("""SELECT p.id,p.name,p.avatar,EXISTS(SELECT 1 FROM zyra_page_loops l WHERE l.page_id=p.id AND NOT EXISTS(SELECT 1 FROM zyra_page_loop_seen v WHERE v.user_id=? AND v.loop_id=l.id)) has_new
+                    FROM zyra_page_follows f JOIN zyra_pages p ON p.id=f.page_id WHERE f.user_id=?""",(user['id'],user['id'])).fetchall():
+                    indicators.append({'kind':'page','id':r['id'],'name':r['name'],'avatar':r['avatar'],'has_new':bool(r['has_new'])})
+                for item in result:
+                    lk='page' if item.get('page_id') else 'user'; lid=item['id']
+                    item['reaction_count']=db.execute('SELECT COUNT(*) FROM zyra_loop_reactions WHERE loop_kind=? AND loop_id=?',(lk,lid)).fetchone()[0]
+                    item['comment_count']=db.execute('SELECT COUNT(*) FROM zyra_loop_comments WHERE loop_kind=? AND loop_id=?',(lk,lid)).fetchone()[0]
+                    rr=db.execute('SELECT reaction FROM zyra_loop_reactions WHERE user_id=? AND loop_kind=? AND loop_id=?',(user['id'],lk,lid)).fetchone()
+                    item['my_reaction']=rr['reaction'] if rr else ''
+                self.send_json(200,{'loops':result,'indicators':indicators}); return
+            if route == '/api/social/follows':
+                target=int(q.get('user_id',['0'])[0])
+                followed=bool(db.execute('SELECT 1 FROM social_follows WHERE follower_id=? AND target_user_id=?',(user['id'],target)).fetchone())
+                self.send_json(200,{'following':followed}); return
+            if route == '/api/social/pages':
+                rows=db.execute("""SELECT p.*,(SELECT COUNT(*) FROM zyra_page_follows f WHERE f.page_id=p.id) followers,
+                    EXISTS(SELECT 1 FROM zyra_page_follows f WHERE f.page_id=p.id AND f.user_id=?) following,
+                    EXISTS(SELECT 1 FROM zyra_page_members m WHERE m.page_id=p.id AND m.user_id=?) is_admin
+                    FROM zyra_pages p WHERE p.privacy='public' OR p.owner_id=? OR EXISTS(SELECT 1 FROM zyra_page_members m WHERE m.page_id=p.id AND m.user_id=?) ORDER BY p.created_at DESC LIMIT 100""",(user['id'],user['id'],user['id'],user['id'])).fetchall()
+                self.send_json(200,{'pages':[dict(x) for x in rows]}); return
+    return _ZYRA_V530_GET(self)
+ZYRAHandler.do_GET=_zyra_v530_get
+
+_ZYRA_V530_POST = ZYRAHandler.do_POST
+def _zyra_v530_post(self):
+    if self.path in ('/api/social/follow','/api/social/unfollow','/api/social/loops/seen','/api/social/pages/create','/api/social/pages/follow','/api/social/pages/unfollow','/api/social/pages/loop'):
+        user=self.current_user()
+        if not user: self.send_json(401,{'error':'Inicia sessão para continuar.'}); return
+        try: payload=self.read_json()
+        except Exception as e: self.send_json(400,{'error':str(e)}); return
+        now=time.time()
+        with connect_db() as db:
+            if self.path in ('/api/social/follow','/api/social/unfollow'):
+                target=int(payload.get('user_id',0))
+                if target==user['id']: self.send_json(400,{'error':'Não podes seguir a tua própria conta.'}); return
+                if not db.execute('SELECT 1 FROM auth_users WHERE id=?',(target,)).fetchone(): self.send_json(404,{'error':'Perfil não encontrado.'}); return
+                if self.path.endswith('/follow'): db.execute('INSERT OR IGNORE INTO social_follows(follower_id,target_user_id,created_at) VALUES(?,?,?)',(user['id'],target,now))
+                else: db.execute('DELETE FROM social_follows WHERE follower_id=? AND target_user_id=?',(user['id'],target))
+                self.send_json(200,{'ok':True,'following':self.path.endswith('/follow')}); return
+            if self.path == '/api/social/loops/seen':
+                lid=int(payload.get('loop_id',0)); kind=payload.get('kind','user')
+                if kind=='page':
+                    if not db.execute('SELECT 1 FROM zyra_page_loops WHERE id=?',(lid,)).fetchone(): self.send_json(404,{'error':'Loop não encontrado.'}); return
+                    db.execute('INSERT OR IGNORE INTO zyra_page_loop_seen(user_id,loop_id,seen_at) VALUES(?,?,?)',(user['id'],lid,now))
+                else:
+                    if not db.execute('SELECT 1 FROM social_loops WHERE id=?',(lid,)).fetchone(): self.send_json(404,{'error':'Loop não encontrado.'}); return
+                    db.execute('INSERT OR IGNORE INTO social_loop_seen(user_id,loop_id,seen_at) VALUES(?,?,?)',(user['id'],lid,now))
+                self.send_json(200,{'ok':True}); return
+            if self.path == '/api/social/pages/create':
+                name=str(payload.get('name','')).strip()[:80]; category=str(payload.get('category','')).strip()[:50]; description=str(payload.get('description','')).strip()[:500]
+                if len(name)<3 or not category: self.send_json(400,{'error':'Indica um nome (mínimo 3 caracteres) e uma categoria.'}); return
+                cur=db.execute('INSERT INTO zyra_pages(name,category,description,owner_id,created_at) VALUES(?,?,?,?,?)',(name,category,description,user['id'],now))
+                db.execute('INSERT INTO zyra_page_members(page_id,user_id,role,joined_at) VALUES(?,?,?,?)',(cur.lastrowid,user['id'],'admin',now))
+                self.send_json(201,{'ok':True,'page_id':cur.lastrowid}); return
+            if self.path in ('/api/social/pages/follow','/api/social/pages/unfollow'):
+                pid=int(payload.get('page_id',0)); page=db.execute('SELECT id FROM zyra_pages WHERE id=?',(pid,)).fetchone()
+                if not page: self.send_json(404,{'error':'Página não encontrada.'}); return
+                if self.path.endswith('/follow'): db.execute('INSERT OR IGNORE INTO zyra_page_follows(page_id,user_id,created_at) VALUES(?,?,?)',(pid,user['id'],now))
+                else: db.execute('DELETE FROM zyra_page_follows WHERE page_id=? AND user_id=?',(pid,user['id']))
+                self.send_json(200,{'ok':True,'following':self.path.endswith('/follow')}); return
+            if self.path == '/api/social/pages/loop':
+                pid=int(payload.get('page_id',0)); caption=str(payload.get('caption','')).strip()[:500]; video=str(payload.get('video','')); mime=str(payload.get('mime_type','video/mp4')).lower()
+                admin=db.execute('SELECT 1 FROM zyra_page_members WHERE page_id=? AND user_id=? AND role IN (\'admin\',\'editor\')',(pid,user['id'])).fetchone()
+                if not admin: self.send_json(403,{'error':'Só administradores ou editores da Página podem publicar Loops.'}); return
+                if mime not in ('video/mp4','video/webm','video/quicktime') or not video.startswith('data:'+mime+';base64,') or len(video.encode('utf-8'))>12*1024*1024: self.send_json(400,{'error':'Vídeo inválido ou demasiado grande (máximo 9 MB).'}); return
+                cur=db.execute('INSERT INTO zyra_page_loops(page_id,caption,video_data,mime_type,created_at) VALUES(?,?,?,?,?)',(pid,caption,video,mime,now))
+                self.send_json(201,{'ok':True,'loop_id':cur.lastrowid}); return
+    return _ZYRA_V530_POST(self)
+ZYRAHandler.do_POST=_zyra_v530_post
+
+# UI V5.23.30: Loops em feed vertical, rail de perfis/páginas seguidas e Páginas/Grupos no menu Criar.
+_ZYRA_V530_LOOPS_HTML=r"""<section id="loops" class="screen zyra-loops-screen">
+ <div class="zyra-loops-heading"><div><h2 class="title">▶ ZYRA <span>Loops</span></h2><p class="small">Vídeos curtos. Diversão sem fim!</p></div><button class="primary" onclick="openLoopFromCreate()">▣ Criar Loop</button></div>
+ <div id="zyraLoopStories" class="zyra-loop-stories"><div class="empty">A carregar Loops das contas que segues…</div></div>
+ <div id="zyraLoopsFeed" class="zyra-loops-feed"><div class="empty">A carregar vídeos da comunidade…</div></div>
+ <input id="loopFileInput" type="file" accept="video/mp4,video/webm,video/quicktime" hidden onchange="uploadLoopFromFeed(this)">
+</section>"""
+import re as _re530
+HTML, _n530 = _re530.subn(r'<section id="loops" class="screen">.*?</section>',_ZYRA_V530_LOOPS_HTML,HTML,count=1,flags=_re530.S)
+if _n530 != 1: raise RuntimeError('Não foi possível substituir o ecrã Loops.')
+# Evita IDs duplicados do input de vídeo que existia no perfil.
+HTML=HTML.replace('<input id="loopFileInput" type="file" accept="video/mp4,video/webm,video/quicktime" hidden onchange="uploadLoop(this)">','')
+# Acrescenta Páginas no menu de criação, mantendo as opções originais.
+HTML=HTML.replace('<div class="create-choice-grid"><button class="create-choice" onclick="openPhotoComposer()"><span>📷</span><b>Foto / publicação</b></button><button class="create-choice" onclick="openLoopFromCreate()"><span>▶️</span><b>Loop / vídeo</b></button></div>',
+"""<div class="create-choice-grid"><button class="create-choice" onclick="openPhotoComposer()"><span>📷</span><b>Foto / publicação</b></button><button class="create-choice" onclick="openLoopFromCreate()"><span>▶️</span><b>Loop / vídeo</b></button><button class="create-choice" onclick="closeModal('createChoiceModal');go('pages')"><span>▣</span><b>Criar Página</b></button><button class="create-choice" onclick="closeModal('createChoiceModal');go('groups');createZYRAGroup()"><span>👥</span><b>Criar Grupo</b></button></div>""")
+# Adiciona um ecrã próprio de Páginas antes do ecrã Grupos.
+_pages_html=r"""<section id="pages" class="screen"><div class="module-head"><div><h2 class="title">▣ Páginas ZYRA</h2><p class="small">Marcas, projetos, criadores e comunidades.</p></div><button class="primary" onclick="createZYRAPage530()">＋ Criar Página</button></div><div class="card"><h3>Descobrir Páginas</h3><input id="zyraPageSearch530" class="field" placeholder="Pesquisar páginas" oninput="filterModuleCards('zyraPagesList530',this.value)"><div id="zyraPagesList530" class="empty">A carregar Páginas…</div></div><div class="card"><h3>As minhas Páginas</h3><div id="zyraMyPages530" class="small">As Páginas que administras aparecerão aqui.</div><input id="zyraPageLoopFile530" type="file" accept="video/mp4,video/webm,video/quicktime" hidden onchange="uploadPageLoop530(this)"></div></section>"""
+HTML=HTML.replace('<section id="groups" class="screen">',_pages_html+'\n<section id="groups" class="screen">',1)
+_ZYRA_V530_JS=r"""<style>
+.zyra-loops-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:4px 2px 14px}.zyra-loops-heading .title{margin:0}.zyra-loops-heading .title span{color:#d94bff}.zyra-loop-stories{display:flex;gap:10px;overflow-x:auto;padding:3px 1px 15px;scrollbar-width:none}.zyra-loop-story{flex:0 0 104px;min-height:142px;border:1px solid #6f3989;border-radius:17px;background:linear-gradient(145deg,#27133a,#120b1c);padding:9px 6px;text-align:center;color:white}.zyra-loop-story .zyra-loop-face{width:72px;height:72px;border-radius:50%;margin:0 auto 8px;border:3px solid #8d8793;position:relative;overflow:visible;background:#21152d;display:grid;place-items:center}.zyra-loop-story .zyra-loop-face:after{content:"";position:absolute;width:13px;height:13px;right:-2px;bottom:0;border-radius:50%;background:#85818b;border:2px solid #160d22}.zyra-loop-story.has-new .zyra-loop-face{border-color:#18d66b;box-shadow:0 0 12px #18d66b77}.zyra-loop-story.has-new .zyra-loop-face:after{background:#18d66b;box-shadow:0 0 8px #18d66b}.zyra-loop-face img{width:100%;height:100%;border-radius:50%;object-fit:cover}.zyra-loop-story b{font-size:12px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.zyra-loops-feed{display:flex;flex-direction:column;gap:15px}.zyra-loop-video-card{position:relative;background:#08050d;border:1px solid #592477;border-radius:20px;overflow:hidden;min-height:350px;box-shadow:0 5px 20px #0008}.zyra-loop-video-card video{width:100%;height:min(72vh,680px);object-fit:cover;display:block;background:#09050f}.zyra-loop-video-overlay{position:absolute;inset:auto 0 0;padding:50px 14px 14px;background:linear-gradient(transparent,#000d);pointer-events:none}.zyra-loop-video-overlay>*{pointer-events:auto}.zyra-loop-author{display:flex;align-items:center;gap:9px;margin-bottom:9px}.zyra-loop-author .avatar{width:42px;height:42px;flex-basis:42px}.zyra-loop-author b{font-size:15px}.zyra-loop-caption{font-size:14px;line-height:1.4;text-shadow:0 1px 3px #000}.zyra-loop-side-actions{position:absolute;right:9px;bottom:105px;display:flex;flex-direction:column;gap:16px;align-items:center}.zyra-loop-side-actions button{background:#140b1d9c;border:1px solid #b64de8;border-radius:50%;width:46px;height:46px;font-size:23px}.zyra-loop-side-actions small{font-size:11px;text-shadow:0 1px 3px #000}.zyra-loop-empty{padding:26px;text-align:center}.zyra-loop-video-card video:focus{outline:0}
+</style>
+<script>
+async function loadZYRALoops530(){const feed=$('zyraLoopsFeed'),rail=$('zyraLoopStories');if(!feed||!rail)return;try{const r=await socialRequest('/api/social/loops/feed');const items=r.loops||[],inds=r.indicators||[];rail.innerHTML=`<button class="zyra-loop-story" onclick="openLoopFromCreate()"><span class="zyra-loop-face">＋</span><b>O teu Loop</b></button>`+inds.map(x=>`<button class="zyra-loop-story ${x.has_new?'has-new':''}" data-kind="${x.kind}" data-id="${Number(x.id)}" onclick="${x.kind==='user'?`viewUserProfile(${Number(x.id)})`:`openZYRAPage530(${Number(x.id)})`}"><span class="zyra-loop-face">${x.avatar?`<img src="${x.avatar}" alt="">`:esc((x.name||'Z').slice(0,1).toUpperCase())}</span><b>${esc(x.name)}</b></button>`).join('');feed.innerHTML=items.length?items.map(x=>`<article class="zyra-loop-video-card" data-loop-kind="${x.page_id?'page':'user'}" data-loop-id="${Number(x.id)}"><video controls playsinline preload="metadata" src="${x.video_data}" onplay="markZYRALoopSeen530(${Number(x.id)},'${x.page_id?'page':'user'}')"></video><div class="zyra-loop-video-overlay"><div class="zyra-loop-author"><span class="avatar">${x.avatar?`<img src="${x.avatar}" alt="">`:esc((x.name||'Z').slice(0,1).toUpperCase())}</span><span><b>${esc(x.name||'Página ZYRA')}</b><small class="small" style="display:block">${esc(x.time||'')} · 🌐 Público</small></span></div><div class="zyra-loop-caption">${esc(x.caption||'')}</div></div><div class="zyra-loop-side-actions"><button class="${x.my_reaction?'on':''}" onclick="reactZYRALoop530(${Number(x.id)},'${x.page_id?'page':'user'}',this)">${x.my_reaction||'♡'}</button><small>${Number(x.reaction_count||0)} Gostos</small><button onclick="commentZYRALoop530(${Number(x.id)},'${x.page_id?'page':'user'}')">○</button><small>${Number(x.comment_count||0)} Comentários</small><button onclick="shareZYRALoop530(${Number(x.id)})">↗</button><small>Partilhar</small></div></article>`).join(''):'<div class="empty zyra-loop-empty">Ainda não há Loops de perfis ou Páginas que segues.<br><br>Segue perfis e Páginas para veres os vídeos aqui.</div>';}catch(e){feed.innerHTML=`<div class="empty">${esc(e.message||'Não foi possível carregar os Loops.')}</div>`}}
+async function markZYRALoopSeen530(id,kind){try{await socialRequest('/api/social/loops/seen','POST',{loop_id:id,kind});const card=document.querySelector(`[data-loop-id="${id}"]`);if(card)card.dataset.seen='1';const r=await socialRequest('/api/social/loops/feed');(r.indicators||[]).forEach(x=>{const tile=document.querySelector(`.zyra-loop-story[data-kind="${x.kind}"][data-id="${Number(x.id)}"]`);if(tile)tile.classList.toggle('has-new',!!x.has_new)});}catch(e){}}
+async function uploadLoopFromFeed(input){const file=input.files&&input.files[0];if(!file)return;if(!['video/mp4','video/webm','video/quicktime'].includes(file.type)){toast('Escolhe MP4, WebM ou MOV.');input.value='';return}if(file.size>9*1024*1024){toast('O vídeo deve ter no máximo 9 MB.');input.value='';return}try{const video=await new Promise((resolve,reject)=>{const rd=new FileReader();rd.onload=()=>resolve(rd.result);rd.onerror=()=>reject(new Error('Não foi possível ler o vídeo.'));rd.readAsDataURL(file)});const caption=prompt('Descrição do Loop (opcional):')||'';await socialRequest('/api/social/loops','POST',{video,caption,mime_type:file.type});toast('Loop publicado.');await loadZYRALoops530();}catch(e){toast(e.message||'Falha ao publicar.')}finally{input.value=''}}
+function shareZYRALoop530(id){const url=location.origin+'/#loop-'+id;if(navigator.share)navigator.share({title:'ZYRA Loop',url}).catch(()=>{});else if(navigator.clipboard)navigator.clipboard.writeText(url).then(()=>toast('Ligação copiada.')).catch(()=>toast(url));else toast(url)}
+async function createZYRAPage530(){const name=prompt('Nome da Página');if(!name)return;const category=prompt('Categoria (ex.: Entretenimento, Criador digital, Negócio)')||'';const description=prompt('Descrição da Página (opcional)')||'';try{await socialRequest('/api/social/pages/create','POST',{name,category,description});toast('Página criada com sucesso.');await loadZYRAPages530()}catch(e){toast(e.message||'Não foi possível criar a Página.')}}
+async function loadZYRAPages530(){const box=$('zyraPagesList530'),mine=$('zyraMyPages530');if(!box)return;try{const r=await socialRequest('/api/social/pages');const pages=r.pages||[];box.className=pages.length?'':'empty';box.innerHTML=pages.length?pages.map(p=>`<div class="rowline" data-search="${esc((p.name+' '+p.category+' '+p.description).toLowerCase())}"><span style="flex:1;min-width:0"><b>${esc(p.name)}</b><small class="small" style="display:block">${esc(p.category)} · ${Number(p.followers)} seguidores</small></span>${p.is_admin?`<button onclick=\"choosePageLoop530(${p.id})\">＋ Loop</button>`:p.following?'<button onclick="followZYRAPage530('+p.id+',false)">A seguir</button>':'<button onclick="followZYRAPage530('+p.id+',true)">Seguir</button>'}</div>`).join(''):'Ainda não existem Páginas. Cria a primeira!';if(mine)mine.innerHTML=pages.filter(p=>p.is_admin).map(p=>`<div class="rowline"><b>${esc(p.name)}</b><span class="small">${Number(p.followers)} seguidores</span></div>`).join('')||'Ainda não administras nenhuma Página.'}catch(e){box.textContent=e.message}}
+async function followZYRAPage530(id,on){try{await socialRequest('/api/social/pages/'+(on?'follow':'unfollow'),'POST',{page_id:id});await loadZYRAPages530();toast(on?'Agora segues esta Página.':'Deixaste de seguir a Página.')}catch(e){toast(e.message)}}
+
+let zyraSelectedPage530=0;function choosePageLoop530(id){zyraSelectedPage530=Number(id);$('zyraPageLoopFile530')?.click()}async function uploadPageLoop530(input){const file=input.files&&input.files[0];if(!file||!zyraSelectedPage530)return;if(!['video/mp4','video/webm','video/quicktime'].includes(file.type)||file.size>9*1024*1024){toast('Escolhe MP4, WebM ou MOV até 9 MB.');input.value='';return}try{const video=await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=()=>reject(new Error('Falha ao ler vídeo.'));r.readAsDataURL(file)});const caption=prompt('Descrição do Loop da Página (opcional)')||'';await socialRequest('/api/social/pages/loop','POST',{page_id:zyraSelectedPage530,video,caption,mime_type:file.type});toast('Loop publicado pela Página.');await loadZYRALoops530()}catch(e){toast(e.message||'Não foi possível publicar.')}finally{input.value='';zyraSelectedPage530=0}}
+function openZYRAPage530(id){go('pages');loadZYRAPages530();toast('Página selecionada.')} 
+async function followZYRAUser530(id,on){try{await socialRequest('/api/social/'+(on?'follow':'unfollow'),'POST',{user_id:id});toast(on?'Agora segues este perfil.':'Deixaste de seguir este perfil.')}catch(e){toast(e.message)}}
+const _zyraProfileView530=window.viewUserProfile;window.viewUserProfile=async function(id){if(typeof _zyraProfileView530==='function')await _zyraProfileView530(id);try{const r=await socialRequest('/api/social/follows?user_id='+Number(id));const box=$('publicActions');if(box&&Number(id)!==Number(currentUser?.id)){const old=box.innerHTML;box.innerHTML=old+`<button class="miniAction" onclick="followZYRAUser530(${Number(id)},${!r.following})">${r.following?'✓ A seguir':'＋ Seguir'}</button>`}}catch(e){}};
+const _zyraGo530=window.go;window.go=function(id,el){const r=_zyraGo530.apply(this,arguments);if(id==='loops')loadZYRALoops530();if(id==='pages')loadZYRAPages530();return r};
+</script>
+"""
+HTML=HTML.replace('</body></html>',_ZYRA_V530_JS+'</body></html>',1)
+HTML=re.sub(r'<title>ZYRA — [^<]+</title>','<title>ZYRA — V5.23.30</title>',HTML,count=1)
+
+
+
+_ZYRA_V532_INIT=init_db
+def init_db():
+    _ZYRA_V532_INIT()
+    with connect_db() as db:
+        cols={r[1] for r in db.execute('PRAGMA table_info(social_groups)')}
+        if 'category' not in cols: db.execute("ALTER TABLE social_groups ADD COLUMN category TEXT NOT NULL DEFAULT 'Geral'")
+        if 'rules' not in cols: db.execute("ALTER TABLE social_groups ADD COLUMN rules TEXT NOT NULL DEFAULT ''")
+        if 'cover' not in cols: db.execute("ALTER TABLE social_groups ADD COLUMN cover TEXT NOT NULL DEFAULT ''")
+        if 'join_approval' not in cols: db.execute("ALTER TABLE social_groups ADD COLUMN join_approval INTEGER NOT NULL DEFAULT 0")
+        db.execute("CREATE TABLE IF NOT EXISTS social_group_requests(group_id INTEGER NOT NULL,user_id INTEGER NOT NULL,status TEXT NOT NULL DEFAULT 'pending',created_at REAL NOT NULL,PRIMARY KEY(group_id,user_id),FOREIGN KEY(group_id) REFERENCES social_groups(id) ON DELETE CASCADE,FOREIGN KEY(user_id) REFERENCES auth_users(id) ON DELETE CASCADE)")
+
+# V5.23.30.1 — interações persistentes dos Loops (reações e comentários).
+_ZYRA_V531_INIT=init_db
+def init_db():
+    _ZYRA_V531_INIT()
+    with connect_db() as db:
+        db.executescript("""
+        CREATE TABLE IF NOT EXISTS zyra_loop_reactions(
+          user_id INTEGER NOT NULL, loop_kind TEXT NOT NULL DEFAULT 'user', loop_id INTEGER NOT NULL,
+          reaction TEXT NOT NULL DEFAULT '❤️', created_at REAL NOT NULL,
+          PRIMARY KEY(user_id,loop_kind,loop_id), FOREIGN KEY(user_id) REFERENCES auth_users(id) ON DELETE CASCADE
+        );
+        CREATE TABLE IF NOT EXISTS zyra_loop_comments(
+          id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, loop_kind TEXT NOT NULL DEFAULT 'user',
+          loop_id INTEGER NOT NULL, body TEXT NOT NULL, created_at REAL NOT NULL,
+          FOREIGN KEY(user_id) REFERENCES auth_users(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_zyra_loop_comments ON zyra_loop_comments(loop_kind,loop_id,created_at);
+        """)
+
+_ZYRA_V531_GET=ZYRAHandler.do_GET
+def _zyra_v531_get(self):
+    from urllib.parse import urlparse,parse_qs
+    parsed=urlparse(self.path); route=parsed.path; q=parse_qs(parsed.query)
+    if route=='/api/social/loops/comments':
+        user=self.current_user()
+        if not user: self.send_json(401,{'error':'Inicia sessão para continuar.'}); return
+        try: lid=int(q.get('loop_id',['0'])[0]); kind=q.get('kind',['user'])[0]
+        except ValueError: self.send_json(400,{'error':'Loop inválido.'}); return
+        with connect_db() as db:
+            rows=db.execute("SELECT c.id,c.body,c.created_at,u.id user_id,u.name,(SELECT state_json FROM user_states s WHERE s.user_id=u.id) profile_state FROM zyra_loop_comments c JOIN auth_users u ON u.id=c.user_id WHERE c.loop_kind=? AND c.loop_id=? ORDER BY c.created_at ASC LIMIT 100",(kind,lid)).fetchall()
+            items=[]
+            for r in rows:
+                x=dict(r)
+                try: x['avatar']=json.loads(x.pop('profile_state') or '{}').get('avatar','')
+                except Exception: x['avatar']=''
+                x['time']=time.strftime('%d/%m/%Y %H:%M',time.localtime(x['created_at']));items.append(x)
+        self.send_json(200,{'comments':items});return
+    return _ZYRA_V531_GET(self)
+ZYRAHandler.do_GET=_zyra_v531_get
+
+_ZYRA_V531_POST=ZYRAHandler.do_POST
+def _zyra_v531_post(self):
+    if self.path in ('/api/social/loops/react','/api/social/loops/comment'):
+        user=self.current_user()
+        if not user: self.send_json(401,{'error':'Inicia sessão para continuar.'});return
+        try: payload=self.read_json()
+        except Exception as e: self.send_json(400,{'error':str(e)});return
+        try: lid=int(payload.get('loop_id',0));kind=str(payload.get('kind','user'));kind='page' if kind=='page' else 'user'
+        except Exception: self.send_json(400,{'error':'Loop inválido.'});return
+        with connect_db() as db:
+            exists=db.execute('SELECT 1 FROM '+('zyra_page_loops' if kind=='page' else 'social_loops')+' WHERE id=?',(lid,)).fetchone()
+            if not exists: self.send_json(404,{'error':'Loop não encontrado.'});return
+            if self.path.endswith('/react'):
+                reaction=str(payload.get('reaction','❤️'))[:8]
+                old=db.execute('SELECT reaction FROM zyra_loop_reactions WHERE user_id=? AND loop_kind=? AND loop_id=?',(user['id'],kind,lid)).fetchone()
+                if old and old['reaction']==reaction: db.execute('DELETE FROM zyra_loop_reactions WHERE user_id=? AND loop_kind=? AND loop_id=?',(user['id'],kind,lid)); active=False
+                else: db.execute('INSERT INTO zyra_loop_reactions(user_id,loop_kind,loop_id,reaction,created_at) VALUES(?,?,?,?,?) ON CONFLICT(user_id,loop_kind,loop_id) DO UPDATE SET reaction=excluded.reaction,created_at=excluded.created_at',(user['id'],kind,lid,reaction,time.time()));active=True
+                count=db.execute('SELECT COUNT(*) FROM zyra_loop_reactions WHERE loop_kind=? AND loop_id=?',(kind,lid)).fetchone()[0]
+                self.send_json(200,{'ok':True,'active':active,'count':count});return
+            body=str(payload.get('text','')).strip()
+            if not body or len(body)>1000: self.send_json(400,{'error':'O comentário deve ter entre 1 e 1000 caracteres.'});return
+            cur=db.execute('INSERT INTO zyra_loop_comments(user_id,loop_kind,loop_id,body,created_at) VALUES(?,?,?,?,?)',(user['id'],kind,lid,body,time.time()))
+            count=db.execute('SELECT COUNT(*) FROM zyra_loop_comments WHERE loop_kind=? AND loop_id=?',(kind,lid)).fetchone()[0]
+            self.send_json(201,{'ok':True,'comment_id':cur.lastrowid,'count':count});return
+    return _ZYRA_V531_POST(self)
+ZYRAHandler.do_POST=_zyra_v531_post
+
+
+# V5.23.30.2 — opções adicionais de grupos e pedidos de adesão a grupos privados.
+_ZYRA_V532_POST=ZYRAHandler.do_POST
+def _zyra_v532_post(self):
+    if self.path in ('/api/social/groups/create','/api/social/groups/request','/api/social/groups/request-action'):
+        user=self.current_user()
+        if not user: self.send_json(401,{'error':'Inicia sessão para continuar.'});return
+        try: payload=self.read_json()
+        except Exception as e: self.send_json(400,{'error':str(e)});return
+        with connect_db() as db:
+            now=time.time()
+            if self.path=='/api/social/groups/create':
+                name=str(payload.get('name','')).strip()[:80]; description=str(payload.get('description','')).strip()[:500]
+                category=str(payload.get('category','Geral')).strip()[:50] or 'Geral'; rules=str(payload.get('rules','')).strip()[:2000]
+                privacy=str(payload.get('privacy','public')); cover=str(payload.get('cover',''))
+                if len(name)<3: self.send_json(400,{'error':'O nome do grupo deve ter pelo menos 3 caracteres.'});return
+                if privacy not in ('public','private'): self.send_json(400,{'error':'Privacidade inválida.'});return
+                if cover and (not cover.startswith('data:image/') or len(cover)>5*1024*1024): self.send_json(400,{'error':'Capa inválida ou demasiado grande.'});return
+                cur=db.execute('INSERT INTO social_groups(name,description,privacy,owner_id,created_at,category,rules,cover,join_approval) VALUES(?,?,?,?,?,?,?,?,?)',(name,description,privacy,user['id'],now,category,rules,cover,1 if privacy=='private' else 0))
+                db.execute('INSERT INTO social_group_members(group_id,user_id,role,joined_at) VALUES(?,?,?,?)',(cur.lastrowid,user['id'],'admin',now))
+                self.send_json(201,{'ok':True,'group_id':cur.lastrowid});return
+            if self.path=='/api/social/groups/request':
+                gid=int(payload.get('group_id',0));g=db.execute('SELECT privacy FROM social_groups WHERE id=?',(gid,)).fetchone()
+                if not g: self.send_json(404,{'error':'Grupo não encontrado.'});return
+                if g['privacy']!='private': db.execute('INSERT OR IGNORE INTO social_group_members(group_id,user_id,role,joined_at) VALUES(?,?,?,?)',(gid,user['id'],'member',now));self.send_json(200,{'ok':True,'joined':True});return
+                db.execute("INSERT INTO social_group_requests(group_id,user_id,status,created_at) VALUES(?,?,'pending',?) ON CONFLICT(group_id,user_id) DO UPDATE SET status='pending',created_at=excluded.created_at",(gid,user['id'],now))
+                self.send_json(200,{'ok':True,'requested':True});return
+            gid=int(payload.get('group_id',0));target=int(payload.get('user_id',0));action=str(payload.get('action',''))
+            admin=db.execute("SELECT 1 FROM social_group_members WHERE group_id=? AND user_id=? AND role='admin'",(gid,user['id'])).fetchone()
+            if not admin: self.send_json(403,{'error':'Só os administradores do grupo podem gerir pedidos.'});return
+            req=db.execute("SELECT 1 FROM social_group_requests WHERE group_id=? AND user_id=? AND status='pending'",(gid,target)).fetchone()
+            if not req: self.send_json(404,{'error':'Pedido pendente não encontrado.'});return
+            if action=='approve': db.execute('INSERT OR IGNORE INTO social_group_members(group_id,user_id,role,joined_at) VALUES(?,?,?,?)',(gid,target,'member',now)); status='approved'
+            elif action=='reject': status='rejected'
+            else: self.send_json(400,{'error':'Ação inválida.'});return
+            db.execute('UPDATE social_group_requests SET status=? WHERE group_id=? AND user_id=?',(status,gid,target))
+            self.send_json(200,{'ok':True,'status':status});return
+    return _ZYRA_V532_POST(self)
+ZYRAHandler.do_POST=_zyra_v532_post
+
+# Append handlers for real Loop reactions and comments to the assembled page.
+_ZYRA_V531_UI = r"""
+<script>
+async function reactZYRALoop530(id,kind,button){try{const r=await socialRequest('/api/social/loops/react','POST',{loop_id:id,kind,reaction:'❤️'});button.classList.toggle('on',r.active);button.textContent=r.active?'❤️':'♡';const small=button.nextElementSibling;if(small)small.textContent=Number(r.count)+' Gostos'}catch(e){toast(e.message||'Não foi possível reagir.')}}
+async function commentZYRALoop530(id,kind){const text=prompt('Escreve o teu comentário:');if(!text||!text.trim())return;try{const r=await socialRequest('/api/social/loops/comment','POST',{loop_id:id,kind,text:text.trim()});toast('Comentário publicado.');const small=document.querySelector(`[data-loop-id="${id}"] .zyra-loop-side-actions small:nth-of-type(2)`);if(small)small.textContent=Number(r.count)+' Comentários'}catch(e){toast(e.message||'Não foi possível comentar.')}}
+</script>
+"""
+HTML=HTML.replace('</body></html>',_ZYRA_V531_UI+"\n<script>\nwindow.createZYRAGroup=async function(){const name=prompt('Nome do grupo');if(!name)return;const category=prompt('Categoria (ex.: Anime, Jogos, Escola, Negócios, Geral)','Geral')||'Geral';const description=prompt('Descrição do grupo','')||'';const privacy=confirm('OK = grupo público; Cancelar = grupo privado')?'public':'private';const rules=prompt('Regras do grupo (opcional)','Respeito entre os membros.')||'';try{await socialRequest('/api/social/groups/create','POST',{name,category,description,privacy,rules});await loadZYRAGroups();toast('Grupo criado com as definições escolhidas.')}catch(e){toast(e.message||'Não foi possível criar o grupo.')}};\n</script>\n"+'</body></html>',1)
+
+
+# ============================================================
+# ZYRA V5.23.31 — Centro de transparência, denúncias e violações
+# Extensão aditiva: mantém as tabelas e os dados anteriores.
+# ============================================================
+_ZYRA_V531_ADMIN_INIT = init_db
+def init_db():
+    _ZYRA_V531_ADMIN_INIT()
+    with connect_db() as db:
+        db.executescript("""
+        CREATE TABLE IF NOT EXISTS zyra_policy_violations(
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          user_id INTEGER,
+          category TEXT NOT NULL,
+          severity TEXT NOT NULL DEFAULT 'low',
+          description TEXT NOT NULL,
+          source_type TEXT NOT NULL DEFAULT 'manual',
+          source_id INTEGER,
+          status TEXT NOT NULL DEFAULT 'open',
+          created_by INTEGER NOT NULL,
+          created_at REAL NOT NULL,
+          resolved_at REAL,
+          FOREIGN KEY(user_id) REFERENCES auth_users(id) ON DELETE SET NULL,
+          FOREIGN KEY(created_by) REFERENCES auth_users(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_zyra_violations_status_time
+          ON zyra_policy_violations(status,created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_zyra_violations_user
+          ON zyra_policy_violations(user_id,created_at DESC);
+        """)
+
+_ZYRA_V531_ADMIN_GET = ZYRAHandler.do_GET
+def _zyra_v531_admin_get(self):
+    from urllib.parse import urlparse, parse_qs
+    route=urlparse(self.path).path
+    if route == '/api/social/admin/oversight':
+        user=self.current_user()
+        if not _zyra_admin_allowed(user):
+            self.send_json(403,{'error':'Acesso exclusivo ao proprietário da ZYRA.'}); return
+        try:
+            with connect_db() as db:
+                stats={
+                  'users':db.execute('SELECT COUNT(*) FROM auth_users').fetchone()[0],
+                  'posts':db.execute('SELECT COUNT(*) FROM social_posts').fetchone()[0],
+                  'loops':db.execute('SELECT COUNT(*) FROM social_loops').fetchone()[0],
+                  'pages':db.execute('SELECT COUNT(*) FROM zyra_pages').fetchone()[0] if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='zyra_pages'").fetchone() else 0,
+                  'groups':db.execute('SELECT COUNT(*) FROM social_groups').fetchone()[0],
+                  'reports_pending':db.execute("SELECT COUNT(*) FROM social_reports WHERE status='pending'").fetchone()[0],
+                  'reports_total':db.execute('SELECT COUNT(*) FROM social_reports').fetchone()[0],
+                  'violations_open':db.execute("SELECT COUNT(*) FROM zyra_policy_violations WHERE status='open'").fetchone()[0],
+                  'violations_total':db.execute('SELECT COUNT(*) FROM zyra_policy_violations').fetchone()[0]
+                }
+                reports=[dict(r) for r in db.execute("""SELECT r.id,r.reason,r.status,r.created_at,
+                    reporter.id reporter_id,reporter.name reporter_name,
+                    p.id post_id,p.body post_body,owner.id owner_id,owner.name owner_name
+                    FROM social_reports r LEFT JOIN auth_users reporter ON reporter.id=r.reporter_id
+                    LEFT JOIN social_posts p ON p.id=r.post_id
+                    LEFT JOIN auth_users owner ON owner.id=p.user_id
+                    ORDER BY CASE WHEN r.status='pending' THEN 0 ELSE 1 END,r.created_at DESC LIMIT 200""").fetchall()]
+                violations=[dict(r) for r in db.execute("""SELECT v.id,v.user_id,v.category,v.severity,v.description,
+                    v.source_type,v.source_id,v.status,v.created_at,u.name user_name,a.name admin_name
+                    FROM zyra_policy_violations v LEFT JOIN auth_users u ON u.id=v.user_id
+                    JOIN auth_users a ON a.id=v.created_by ORDER BY v.created_at DESC LIMIT 200""").fetchall()]
+                users=[dict(r) for r in db.execute("""SELECT u.id,u.name,u.email,u.created_at,
+                    COALESCE(s.status,'active') account_status,
+                    (SELECT COUNT(*) FROM social_posts p WHERE p.user_id=u.id) posts,
+                    (SELECT COUNT(*) FROM social_loops l WHERE l.user_id=u.id) loops,
+                    (SELECT COUNT(*) FROM friendships f WHERE f.user_low=u.id OR f.user_high=u.id) friends,
+                    (SELECT COUNT(*) FROM zyra_policy_violations v WHERE v.user_id=u.id) violations
+                    FROM auth_users u LEFT JOIN zyra_admin_user_status s ON s.user_id=u.id
+                    ORDER BY u.created_at DESC LIMIT 250""").fetchall()]
+            self.send_json(200,{'ok':True,'stats':stats,'reports':reports,'violations':violations,'users':users,
+                'privacy_note':'Dados de conta e moderação. Palavras-passe, tokens de sessão e conteúdo de mensagens privadas não são expostos no painel.'}); return
+        except sqlite3.Error as e:
+            self.send_json(500,{'error':'Não foi possível carregar o centro de controlo: '+str(e)}); return
+    return _ZYRA_V531_ADMIN_GET(self)
+ZYRAHandler.do_GET=_zyra_v531_admin_get
+
+_ZYRA_V531_ADMIN_POST = ZYRAHandler.do_POST
+def _zyra_v531_admin_post(self):
+    if self.path in ('/api/social/admin/violation','/api/social/admin/violation-action'):
+        user=self.current_user()
+        if not _zyra_admin_allowed(user):
+            self.send_json(403,{'error':'Acesso exclusivo ao proprietário da ZYRA.'}); return
+        try: payload=self.read_json()
+        except Exception as e: self.send_json(400,{'error':str(e)}); return
+        with connect_db() as db:
+            now=time.time()
+            if self.path.endswith('/violation'):
+                target=int(payload.get('user_id') or 0) or None
+                category=str(payload.get('category','Outra')).strip()[:80]
+                severity=str(payload.get('severity','low'))
+                description=str(payload.get('description','')).strip()[:2000]
+                source_type=str(payload.get('source_type','manual'))[:30]
+                source_id=int(payload.get('source_id') or 0) or None
+                if severity not in ('low','medium','high','critical'):
+                    self.send_json(400,{'error':'Nível de gravidade inválido.'}); return
+                if not category or len(description)<5:
+                    self.send_json(400,{'error':'Indica a categoria e descreve a violação (mínimo 5 caracteres).'}); return
+                if target and not db.execute('SELECT 1 FROM auth_users WHERE id=?',(target,)).fetchone():
+                    self.send_json(404,{'error':'Utilizador não encontrado.'}); return
+                cur=db.execute('INSERT INTO zyra_policy_violations(user_id,category,severity,description,source_type,source_id,status,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?)',
+                    (target,category,severity,description,source_type,source_id,'open',user['id'],now))
+                db.execute('INSERT INTO zyra_admin_audit(admin_id,action,target_user_id,details,created_at) VALUES(?,?,?,?,?)',
+                    (user['id'],'record_violation',target,category+' · '+severity+' · '+description[:300],now))
+                self.send_json(201,{'ok':True,'violation_id':cur.lastrowid}); return
+            vid=int(payload.get('violation_id') or 0); action=str(payload.get('action',''))
+            if action not in ('investigating','resolved','dismissed','open'):
+                self.send_json(400,{'error':'Estado de moderação inválido.'}); return
+            cur=db.execute('UPDATE zyra_policy_violations SET status=?,resolved_at=? WHERE id=?',
+                (action,now if action in ('resolved','dismissed') else None,vid))
+            if not cur.rowcount:
+                self.send_json(404,{'error':'Registo de violação não encontrado.'}); return
+            db.execute('INSERT INTO zyra_admin_audit(admin_id,action,target_user_id,details,created_at) VALUES(?,?,?,?,?)',
+                (user['id'],'violation_'+action,None,'Violação #'+str(vid),now))
+        self.send_json(200,{'ok':True}); return
+    return _ZYRA_V531_ADMIN_POST(self)
+ZYRAHandler.do_POST=_zyra_v531_admin_post
+
+_ZYRA_V531_ADMIN_UI=r"""
+<style>
+.zyra-owner-section{margin:14px 0;padding:14px;border:1px solid #60317a;border-radius:17px;background:linear-gradient(145deg,#21132f,#130b1b)}
+.zyra-owner-section h3{margin:0 0 10px;color:#e6b5ff}.zyra-owner-list{max-height:420px;overflow:auto}.zyra-owner-item{padding:11px 3px;border-bottom:1px solid #49305a;font-size:13px}.zyra-owner-item:last-child{border:0}.zyra-owner-item small{display:block;color:#c6afd6;margin-top:4px;overflow-wrap:anywhere}.zyra-owner-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:7px}.zyra-owner-actions button{border:1px solid #754493;border-radius:9px;background:#321d43;color:white;padding:7px 9px;font-size:12px}.zyra-owner-form{display:grid;gap:7px}.zyra-owner-form input,.zyra-owner-form textarea,.zyra-owner-form select{width:100%;background:#100a18;color:white;border:1px solid #65417a;border-radius:10px;padding:10px}.zyra-owner-stat{padding:10px;border:1px solid #58306e;border-radius:12px;background:#1d1029}.zyra-owner-stat b{font-size:10px;color:#d6a5f2;display:block}.zyra-owner-stat strong{font-size:21px}
+</style>
+<script>
+async function loadZYRAOwnerOversight531(){
+ const box=$('zyraOwnerOversight531');if(!box)return;box.innerHTML='<div class="empty">A carregar informações de administração…</div>';
+ try{const r=await socialRequest('/api/social/admin/oversight');const st=r.stats||{};
+ const labels={users:'Utilizadores',posts:'Publicações',loops:'Loops',pages:'Páginas',groups:'Grupos',reports_pending:'Denúncias pendentes',reports_total:'Denúncias totais',violations_open:'Violações em aberto',violations_total:'Violações registadas'};
+ box.innerHTML=`<div class="grid">${Object.entries(st).map(([k,v])=>`<div class="zyra-owner-stat"><b>${esc(labels[k]||k)}</b><strong>${Number(v)||0}</strong></div>`).join('')}</div>
+ <div class="zyra-owner-section"><h3>Denúncias e reclamações</h3><div class="zyra-owner-list">${(r.reports||[]).map(x=>`<div class="zyra-owner-item"><b>Denúncia #${Number(x.id)} · ${esc(x.status)}</b><small>Denunciante: ${esc(x.reporter_name||'Conta indisponível')} · Utilizador denunciado: ${esc(x.owner_name||'Publicação indisponível')} (#${Number(x.owner_id||0)})</small><small>Motivo: ${esc(x.reason)} · ${new Date(Number(x.created_at)*1000).toLocaleString()}</small><small>Publicação: ${esc(x.post_body||'Conteúdo indisponível').slice(0,240)}</small>${x.status==='pending'?`<div class="zyra-owner-actions"><button onclick="reviewZYRAReport(${Number(x.id)},'reviewed');loadZYRAOwnerOversight531()">Marcar revista</button><button onclick="reviewZYRAReport(${Number(x.id)},'dismissed');loadZYRAOwnerOversight531()">Arquivar</button></div>`:''}</div>`).join('')||'<p class="small">Ainda não existem denúncias.</p>'}</div></div>
+ <div class="zyra-owner-section"><h3>Registar violação ou infração</h3><div class="zyra-owner-form"><input id="zyraViolationUser531" type="number" min="1" placeholder="ID do utilizador (opcional)"><input id="zyraViolationCategory531" placeholder="Categoria: assédio, spam, fraude…"><select id="zyraViolationSeverity531"><option value="low">Baixa</option><option value="medium">Média</option><option value="high">Alta</option><option value="critical">Crítica</option></select><textarea id="zyraViolationDescription531" placeholder="Descrição e evidências da violação"></textarea><button class="primary" onclick="recordZYRAViolation531()">Registar ocorrência</button></div></div>
+ <div class="zyra-owner-section"><h3>Registo de violações</h3><div class="zyra-owner-list">${(r.violations||[]).map(v=>`<div class="zyra-owner-item"><b>#${Number(v.id)} · ${esc(v.category)} · ${esc(v.severity.toUpperCase())}</b><small>Conta: ${esc(v.user_name||'Não identificada')} (#${Number(v.user_id||0)}) · Estado: ${esc(v.status)} · Registado por ${esc(v.admin_name||'Admin')}</small><small>${esc(v.description)} · ${new Date(Number(v.created_at)*1000).toLocaleString()}</small><div class="zyra-owner-actions"><button onclick="changeZYRAViolation531(${v.id},'investigating')">Investigar</button><button onclick="changeZYRAViolation531(${v.id},'resolved')">Resolver</button><button onclick="changeZYRAViolation531(${v.id},'dismissed')">Arquivar</button></div></div>`).join('')||'<p class="small">Nenhuma violação registada.</p>'}</div></div>
+ <div class="zyra-owner-section"><h3>Informações das contas</h3><input id="zyraOwnerUserSearch531" class="field" placeholder="Pesquisar por nome ou e-mail" oninput="filterZYRAOwnerUsers531()"><div class="zyra-owner-list" id="zyraOwnerUsers531">${(r.users||[]).map(u=>`<div class="zyra-owner-item" data-owner-search="${esc((u.name+' '+u.email).toLowerCase())}"><b>${esc(u.name)}</b><small>ID #${Number(u.id)} · ${esc(u.email)} · Estado: ${esc(u.account_status)}</small><small>Conta criada: ${new Date(Number(u.created_at)*1000).toLocaleDateString()} · ${Number(u.posts)} publicações · ${Number(u.loops)} Loops · ${Number(u.friends)} amizades · ${Number(u.violations)} violações</small></div>`).join('')}</div></div>
+ <p class="small">${esc(r.privacy_note||'Acesso restrito ao proprietário. Todas as consultas e ações administrativas devem ser auditáveis.')}</p>`;
+ }catch(e){box.innerHTML=`<div class="empty">${esc(e.message||'Falha ao carregar o painel de controlo.')}</div>`}
+}
+function filterZYRAOwnerUsers531(){const q=($('zyraOwnerUserSearch531')?.value||'').toLowerCase();document.querySelectorAll('#zyraOwnerUsers531 [data-owner-search]').forEach(x=>x.style.display=x.dataset.ownerSearch.includes(q)?'':'none')}
+async function recordZYRAViolation531(){const user_id=Number($('zyraViolationUser531')?.value||0)||null;const category=$('zyraViolationCategory531')?.value.trim();const severity=$('zyraViolationSeverity531')?.value;const description=$('zyraViolationDescription531')?.value.trim();try{await socialRequest('/api/social/admin/violation','POST',{user_id,category,severity,description});toast('Ocorrência registada.');await loadZYRAOwnerOversight531()}catch(e){toast(e.message||'Não foi possível registar a ocorrência.')}}
+async function changeZYRAViolation531(violation_id,action){try{await socialRequest('/api/social/admin/violation-action','POST',{violation_id,action});toast('Registo atualizado.');await loadZYRAOwnerOversight531()}catch(e){toast(e.message||'Não foi possível atualizar o registo.')}}
+const zyraOwnerOpenAdmin531=window.openZYRAAdmin;
+window.openZYRAAdmin=async function(){if(typeof zyraOwnerOpenAdmin531==='function')await zyraOwnerOpenAdmin531();const panel=$('zyraStatsPanel')||$('zyraAdminPanel');if(!panel)return;if(panel.querySelector('#zyraOwnerOversight531')){await loadZYRAOwnerOversight531();return}const holder=document.createElement('div');holder.id='zyraOwnerOversight531';panel.appendChild(holder);await loadZYRAOwnerOversight531()};
+</script>
+"""
+HTML=HTML.replace('</body></html>',_ZYRA_V531_ADMIN_UI+'</body></html>',1)
+HTML=re.sub(r'<title>.*?</title>','<title>ZYRA — V5.23.31</title>',HTML,count=1,flags=re.I)
