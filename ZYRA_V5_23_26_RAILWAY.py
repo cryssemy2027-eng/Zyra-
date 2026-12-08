@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ZYRA V5.23.26 — pacote de publicação Railway, com painéis separados.
+# ZYRA V5.23.28 — pacote de publicação Railway, com painéis separados.
 # Base V5.15: Grupos, Market, Eventos e Descobrir preservados.
 # Requer apenas Python 3; HTML, CSS e JavaScript estão incorporados.
 # A base de dados ZYRA.db é criada automaticamente na primeira execução.
@@ -1356,8 +1356,7 @@ class ZYRAHandler(BaseHTTPRequestHandler):
                 self.send_json(200, {"stats": stats, "professional": True})
                 return
             if route == "/api/social/admin/dashboard":
-                allowed={x.strip().lower() for x in os.environ.get("ZYRA_ADMIN_EMAILS","").split(",") if x.strip()}
-                if (user.get("email") or "").lower() not in allowed:
+                if not _zyra_admin_allowed(user):
                     self.send_json(403,{"error":"Acesso reservado à administração. Configura ZYRA_ADMIN_EMAILS no servidor."}); return
                 with connect_db() as db:
                     stats={"users":db.execute("SELECT COUNT(*) FROM auth_users").fetchone()[0],"posts":db.execute("SELECT COUNT(*) FROM social_posts").fetchone()[0],"loops":db.execute("SELECT COUNT(*) FROM social_loops").fetchone()[0],"groups":db.execute("SELECT COUNT(*) FROM social_groups").fetchone()[0],"pending_reports":db.execute("SELECT COUNT(*) FROM social_reports WHERE status='pending'").fetchone()[0],"stories_active":db.execute("SELECT COUNT(*) FROM social_stories WHERE expires_at>?",(time.time(),)).fetchone()[0]}
@@ -1818,8 +1817,7 @@ class ZYRAHandler(BaseHTTPRequestHandler):
                         db.execute("DELETE FROM friendships WHERE user_low=? AND user_high=?",(low,high))
                     self.send_json(200,{"ok":True}); return
                 if self.path == "/api/social/admin/report":
-                    allowed={x.strip().lower() for x in os.environ.get("ZYRA_ADMIN_EMAILS","").split(",") if x.strip()}
-                    if (user.get("email") or "").lower() not in allowed: self.send_json(403,{"error":"Acesso reservado à administração."}); return
+                    if not _zyra_admin_allowed(user): self.send_json(403,{"error":"Acesso reservado à administração."}); return
                     rid=int(payload.get("report_id",0)); action=str(payload.get("action","reviewed"))
                     if action not in ("reviewed","dismissed"): raise ValueError("Ação administrativa inválida.")
                     with connect_db() as db:
@@ -1837,6 +1835,9 @@ class ZYRAHandler(BaseHTTPRequestHandler):
                             target_prefs=json.loads(target_state["state_json"]).get("preferences",{})
                             if target_prefs.get("friendRequests", True) is False:
                                 self.send_json(403,{"error":"Este utilizador não está a aceitar pedidos de amizade."}); return
+                        saved_prefs=db.execute("SELECT preferences_json FROM zyra_user_preferences WHERE user_id=?",(target,)).fetchone()
+                        if saved_prefs and json.loads(saved_prefs["preferences_json"]).get("friend_requests") is False:
+                            self.send_json(403,{"error":"Este utilizador não está a aceitar pedidos de amizade."}); return
                         low,high=sorted((target,user["id"]))
                         if db.execute("SELECT 1 FROM friendships WHERE user_low=? AND user_high=?",(low,high)).fetchone():
                             self.send_json(409,{"error":"Já são amigos."}); return
@@ -3969,12 +3970,397 @@ if(typeof zyraGoDash526==="function"){window.go=function(id,el){const result=zyr
 HTML = HTML.replace("</body></html>", _ZYRA_DASHBOARD_UI + "</body></html>", 1)
 HTML = re.sub(r"<title>.*?</title>", "<title>ZYRA — V5.23.26</title>", HTML, count=1, flags=re.I)
 
+
+# ZYRA V5.23.27 — nome fora da capa e indicador único de presença no avatar.
+# Usa o estado online já calculado pelo backend (janela de 90 segundos).
+HTML = HTML.replace("</body></html>", r"""
+<style id="zyra-profile-presence-v52327">
+/* A capa fica livre; o avatar sobrepõe apenas a margem inferior e o nome fica abaixo. */
+.zyra-profile-hero .profilecover{
+  height:clamp(150px,38vw,205px)!important;
+  min-height:150px!important;max-height:205px!important;
+  margin:0!important;position:relative!important;overflow:hidden!important;
+}
+.zyra-profile-hero .profilehead{
+  margin-top:0!important;padding:0 16px 12px!important;
+  display:flex!important;align-items:flex-end!important;gap:13px!important;
+  position:relative!important;z-index:2!important;
+}
+.zyra-profile-hero .profilehead .avatar{
+  position:relative!important;margin-top:-48px!important;
+  z-index:3!important;flex:0 0 104px!important;
+  width:104px!important;height:104px!important;
+}
+.zyra-profile-nameblock{
+  min-width:0!important;flex:1!important;padding:0 0 7px!important;
+  align-self:flex-end!important;
+}
+.zyra-profile-nameblock h2{
+  position:static!important;text-shadow:none!important;
+  overflow-wrap:anywhere!important;
+}
+.zyra-profile-meta .zyra-public-presence,
+.zyra-profile-meta #publicPresence{display:none!important}
+.zyra-presence-indicator{
+  position:absolute!important;right:2px!important;bottom:3px!important;
+  width:19px!important;height:19px!important;border-radius:50%!important;
+  border:3px solid #170d22!important;background:#85818b!important;
+  box-shadow:0 1px 5px #0008!important;z-index:8!important;
+}
+.zyra-presence-indicator.is-online{background:#22c977!important;box-shadow:0 0 9px #22c97788!important}
+body.zyra-light .zyra-presence-indicator{border-color:#fff!important}
+@media(max-width:390px){
+ .zyra-profile-hero .profilehead{gap:10px!important;padding-left:13px!important}
+ .zyra-profile-hero .profilehead .avatar{width:94px!important;height:94px!important;flex-basis:94px!important;margin-top:-42px!important}
+}
+</style>
+<script id="zyra-profile-presence-v52327">
+(function(){
+  const $=id=>document.getElementById(id);
+  let viewedOnline=false;
+  function setDot(avatarId,online){
+    const avatar=$(avatarId);if(!avatar)return;
+    let dot=avatar.querySelector('.zyra-presence-indicator');
+    if(!dot){dot=document.createElement('i');dot.className='zyra-presence-indicator';dot.setAttribute('aria-label','Estado de presença');avatar.appendChild(dot)}
+    dot.classList.toggle('is-online',!!online);
+    dot.title=online?'Online':'Offline';
+  }
+  function syncDots(){
+    const own=!!window.currentUser;
+    if($('profile')?.classList.contains('active'))setDot('profileAvatar',own);
+    if($('publicProfile')?.classList.contains('active'))setDot('publicAvatar',viewedOnline);
+  }
+  const request=window.socialRequest;
+  if(typeof request==='function'&&!request.__zyraPresenceWrapped){
+    const wrapped=async function(url){
+      const result=await request.apply(this,arguments);
+      if(typeof url==='string'&&url.startsWith('/api/social/profile?')&&result?.profile){
+        viewedOnline=!!result.profile.online;
+        setTimeout(syncDots,0);
+      }
+      return result;
+    };
+    wrapped.__zyraPresenceWrapped=true;
+    window.socialRequest=wrapped;
+  }
+  const oldView=window.viewUserProfile;
+  if(typeof oldView==='function'&&!oldView.__zyraPresenceWrapped){
+    const wrapped=async function(){
+      const result=await oldView.apply(this,arguments);
+      setTimeout(syncDots,0);setTimeout(syncDots,300);
+      return result;
+    };
+    wrapped.__zyraPresenceWrapped=true;
+    window.viewUserProfile=wrapped;
+  }
+  const oldGo=window.go;
+  if(typeof oldGo==='function'&&!oldGo.__zyraPresenceWrapped){
+    const wrapped=function(){
+      const result=oldGo.apply(this,arguments);
+      setTimeout(syncDots,0);setTimeout(syncDots,200);
+      return result;
+    };
+    wrapped.__zyraPresenceWrapped=true;
+    window.go=wrapped;
+  }
+  document.addEventListener('DOMContentLoaded',()=>{
+    syncDots();
+    const observer=new MutationObserver(syncDots);
+    ['profile','publicProfile'].forEach(id=>{const el=$(id);if(el)observer.observe(el,{attributes:true,attributeFilter:['class']})});
+  });
+  setInterval(()=>{
+    if($('publicProfile')?.classList.contains('active')){
+      const id=Number(window.zyraViewedProfileId||0);
+      if(id>0&&typeof window.socialRequest==='function'){
+        window.socialRequest('/api/social/presence?user_id='+id).then(r=>{
+          viewedOnline=!!r.online;syncDots();
+          const text=$('publicPresence');if(text)text.textContent=viewedOnline?'Online':'Offline';
+        }).catch(()=>{});
+      }
+    }
+    syncDots();
+  },30000);
+  setTimeout(syncDots,500);
+})();
+</script>
+</body></html>""", 1)
+HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.27</title>', HTML, count=1)
+
+
+
+
+# ============================================================
+# ZYRA V5.23.28 — Centro de controlo, preferências e administração
+# Extensão incremental sobre V5.23.27. Não apaga dados existentes.
+# ============================================================
+_ZYRA_V528_ORIG_INIT_DB = init_db
+
+def init_db():
+    _ZYRA_V528_ORIG_INIT_DB()
+    with connect_db() as db:
+        db.executescript("""
+        CREATE TABLE IF NOT EXISTS zyra_user_preferences(
+          user_id INTEGER PRIMARY KEY, preferences_json TEXT NOT NULL DEFAULT '{}', updated_at REAL NOT NULL,
+          FOREIGN KEY(user_id) REFERENCES auth_users(id) ON DELETE CASCADE
+        );
+        CREATE TABLE IF NOT EXISTS zyra_admin_user_status(
+          user_id INTEGER PRIMARY KEY, status TEXT NOT NULL DEFAULT 'active', reason TEXT NOT NULL DEFAULT '',
+          updated_by INTEGER, updated_at REAL NOT NULL,
+          FOREIGN KEY(user_id) REFERENCES auth_users(id) ON DELETE CASCADE
+        );
+        CREATE TABLE IF NOT EXISTS zyra_admin_audit(
+          id INTEGER PRIMARY KEY AUTOINCREMENT, admin_id INTEGER NOT NULL, action TEXT NOT NULL,
+          target_user_id INTEGER, details TEXT NOT NULL DEFAULT '', created_at REAL NOT NULL,
+          FOREIGN KEY(admin_id) REFERENCES auth_users(id) ON DELETE CASCADE
+        );
+        """)
+
+
+def _zyra_admin_allowed(user):
+    allow={x.strip().lower() for x in os.environ.get('ZYRA_ADMIN_EMAILS','').split(',') if x.strip()}
+    # Pydroid 3: permite configurar o proprietário num pequeno ficheiro local,
+    # sem colocar o e-mail diretamente no código-fonte.
+    config_path=Path(os.environ.get('ZYRA_ADMIN_CONFIG', str(BASE_DIR / 'ZYRA_ADMIN_CONFIG.json')))
+    try:
+        if config_path.is_file():
+            cfg=json.loads(config_path.read_text(encoding='utf-8'))
+            emails=cfg.get('admin_emails', []) if isinstance(cfg,dict) else []
+            if isinstance(emails,str): emails=[emails]
+            allow.update(str(x).strip().lower() for x in emails if str(x).strip())
+    except (OSError,ValueError,TypeError):
+        pass
+    return bool(user and (user.get('email') or '').strip().lower() in allow)
+
+_ZYRA_V528_ORIG_GET_USER = get_user_for_token
+def get_user_for_token(token):
+    user=_ZYRA_V528_ORIG_GET_USER(token)
+    if not user: return None
+    try:
+        with connect_db() as db:
+            row=db.execute('SELECT status FROM zyra_admin_user_status WHERE user_id=?',(user['id'],)).fetchone()
+        if row and row['status'] in ('suspended','disabled'):
+            return None
+    except sqlite3.OperationalError:
+        pass
+    return user
+
+_ZYRA_V528_ORIG_GET = ZYRAHandler.do_GET
+
+def _zyra_v528_send_settings(self,user):
+    with connect_db() as db:
+        row=db.execute('SELECT preferences_json FROM zyra_user_preferences WHERE user_id=?',(user['id'],)).fetchone()
+    defaults={'profile_visibility':'public','message_privacy':'friends','friend_requests':True,'show_online':True,'notifications':True,'email_notifications':False,'data_saver':True,'autoplay':False,'theme':'dark','language':'pt','tag_review':True}
+    if row:
+        try: defaults.update(json.loads(row['preferences_json']))
+        except Exception: pass
+    self.send_json(200,{'preferences':defaults})
+
+def do_GET(self):
+    user=self.current_user()
+    if self.path == '/api/social/settings':
+        if not user: self.send_json(401,{'error':'Inicia sessão para continuar.'}); return
+        return _zyra_v528_send_settings(self,user)
+    if self.path == '/api/social/blocked':
+        if not user: self.send_json(401,{'error':'Inicia sessão para continuar.'}); return
+        with connect_db() as db:
+            rows=db.execute('SELECT u.id,u.name FROM social_blocks b JOIN auth_users u ON u.id=b.blocked_id WHERE b.blocker_id=? ORDER BY b.created_at DESC',(user['id'],)).fetchall()
+        self.send_json(200,{'users':[dict(x) for x in rows]}); return
+    if self.path.startswith('/api/social/admin/users'):
+        if not _zyra_admin_allowed(user): self.send_json(403,{'error':'Acesso exclusivo ao administrador.'}); return
+        from urllib.parse import urlparse,parse_qs
+        q=parse_qs(urlparse(self.path).query)
+        term=(q.get('q',[''])[0] or '').strip()[:80]
+        with connect_db() as db:
+            rows=db.execute("""SELECT u.id,u.name,u.email,u.created_at,
+              COALESCE(s.status,'active') status,
+              (SELECT COUNT(*) FROM social_posts p WHERE p.user_id=u.id) posts,
+              (SELECT COUNT(*) FROM friendships f WHERE f.user_low=u.id OR f.user_high=u.id) friends
+              FROM auth_users u LEFT JOIN zyra_admin_user_status s ON s.user_id=u.id
+              WHERE (?='' OR u.name LIKE ? OR u.email LIKE ?)
+              ORDER BY u.created_at DESC LIMIT 100""",(term,'%'+term+'%','%'+term+'%')).fetchall()
+        self.send_json(200,{'users':[dict(x) for x in rows]}); return
+    if self.path == '/api/social/admin/audit':
+        if not _zyra_admin_allowed(user): self.send_json(403,{'error':'Acesso exclusivo ao administrador.'}); return
+        with connect_db() as db:
+            rows=db.execute('SELECT a.action,a.target_user_id,a.details,a.created_at,u.name admin_name FROM zyra_admin_audit a JOIN auth_users u ON u.id=a.admin_id ORDER BY a.id DESC LIMIT 100').fetchall()
+        self.send_json(200,{'actions':[dict(x) for x in rows]}); return
+    return _ZYRA_V528_ORIG_GET(self)
+ZYRAHandler.do_GET=do_GET
+
+_ZYRA_V528_ORIG_POST = ZYRAHandler.do_POST
+
+def do_POST(self):
+    if self.path.startswith('/api/social/') and self.path in ('/api/social/settings','/api/social/password','/api/social/unblock','/api/social/admin/user-action','/api/social/admin/delete-post'):
+        user=self.current_user()
+        if not user: self.send_json(401,{'error':'Inicia sessão para continuar.'}); return
+        try: payload=self.read_json()
+        except Exception as e: self.send_json(400,{'error':str(e)}); return
+        if self.path == '/api/social/unblock':
+            target=int(payload.get('user_id',0))
+            with connect_db() as db: db.execute('DELETE FROM social_blocks WHERE blocker_id=? AND blocked_id=?',(user['id'],target))
+            self.send_json(200,{'ok':True}); return
+        if self.path == '/api/social/settings':
+            allowed={'profile_visibility':('public','friends','private'),'message_privacy':('everyone','friends','nobody'),'theme':('dark','light'),'language':('pt','en','fr','es')}
+            defaults={'profile_visibility':'public','message_privacy':'friends','friend_requests':True,'show_online':True,'notifications':True,'email_notifications':False,'data_saver':True,'autoplay':False,'theme':'dark','language':'pt','tag_review':True}
+            with connect_db() as db:
+                row=db.execute('SELECT preferences_json FROM zyra_user_preferences WHERE user_id=?',(user['id'],)).fetchone()
+                if row:
+                    try: defaults.update(json.loads(row['preferences_json']))
+                    except Exception: pass
+                incoming=payload.get('preferences',{})
+                if not isinstance(incoming,dict): self.send_json(400,{'error':'Preferências inválidas.'}); return
+                for k,v in incoming.items():
+                    if k in allowed:
+                        if v not in allowed[k]: self.send_json(400,{'error':'Valor inválido para '+k}); return
+                        defaults[k]=v
+                    elif k in ('friend_requests','show_online','notifications','email_notifications','data_saver','autoplay','tag_review'):
+                        if not isinstance(v,bool): self.send_json(400,{'error':'A opção '+k+' deve ser verdadeira ou falsa.'}); return
+                        defaults[k]=v
+                db.execute('INSERT INTO zyra_user_preferences(user_id,preferences_json,updated_at) VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET preferences_json=excluded.preferences_json,updated_at=excluded.updated_at',(user['id'],json.dumps(defaults,ensure_ascii=False),time.time()))
+            self.send_json(200,{'ok':True,'preferences':defaults}); return
+        if self.path == '/api/social/password':
+            old=str(payload.get('current_password','')); new=str(payload.get('new_password',''))
+            if len(new)<8 or len(new)>128: self.send_json(400,{'error':'A nova palavra-passe deve ter entre 8 e 128 caracteres.'}); return
+            with connect_db() as db:
+                row=db.execute('SELECT password_hash,password_salt FROM auth_users WHERE id=?',(user['id'],)).fetchone()
+                if not row or not verify_password(old,row['password_salt'],row['password_hash']): self.send_json(403,{'error':'A palavra-passe atual está incorreta.'}); return
+                salt,digest=password_record(new)
+                db.execute('UPDATE auth_users SET password_hash=?,password_salt=? WHERE id=?',(digest,salt,user['id']))
+                db.execute('DELETE FROM auth_sessions WHERE user_id=?',(user['id'],))
+            self.send_json(200,{'ok':True,'message':'Palavra-passe alterada. Inicia sessão novamente.'},clear_cookie=True); return
+        if not _zyra_admin_allowed(user): self.send_json(403,{'error':'Acesso exclusivo ao administrador.'}); return
+        if self.path == '/api/social/admin/delete-post':
+            pid=int(payload.get('post_id',0))
+            with connect_db() as db:
+                cur=db.execute('DELETE FROM social_posts WHERE id=?',(pid,))
+                if not cur.rowcount: self.send_json(404,{'error':'Publicação não encontrada.'}); return
+                db.execute('INSERT INTO zyra_admin_audit(admin_id,action,target_user_id,details,created_at) VALUES(?,?,?,?,?)',(user['id'],'delete_post',None,'Publicação #'+str(pid),time.time()))
+            self.send_json(200,{'ok':True}); return
+        if self.path == '/api/social/admin/user-action':
+            target=int(payload.get('user_id',0)); action=str(payload.get('action','')); reason=str(payload.get('reason',''))[:300]
+            if target==user['id'] and action in ('suspend','disable','delete'): self.send_json(400,{'error':'Não podes suspender, desativar ou eliminar a tua própria conta administradora.'}); return
+            with connect_db() as db:
+                exists=db.execute('SELECT id FROM auth_users WHERE id=?',(target,)).fetchone()
+                if not exists: self.send_json(404,{'error':'Utilizador não encontrado.'}); return
+                if action=='activate':
+                    db.execute('DELETE FROM zyra_admin_user_status WHERE user_id=?',(target,))
+                elif action in ('suspend','disable'):
+                    status='suspended' if action=='suspend' else 'disabled'
+                    db.execute('INSERT INTO zyra_admin_user_status(user_id,status,reason,updated_by,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET status=excluded.status,reason=excluded.reason,updated_by=excluded.updated_by,updated_at=excluded.updated_at',(target,status,reason,user['id'],time.time()))
+                    db.execute('DELETE FROM auth_sessions WHERE user_id=?',(target,))
+                elif action=='delete':
+                    db.execute('DELETE FROM auth_users WHERE id=?',(target,))
+                else: self.send_json(400,{'error':'Ação administrativa inválida.'}); return
+                db.execute('INSERT INTO zyra_admin_audit(admin_id,action,target_user_id,details,created_at) VALUES(?,?,?,?,?)',(user['id'],action,target,reason,time.time()))
+            self.send_json(200,{'ok':True}); return
+    return _ZYRA_V528_ORIG_POST(self)
+ZYRAHandler.do_POST=do_POST
+
+# Interface das definições, gestão de utilizadores e ferramentas de segurança.
+_ZYRA_V528_SETTINGS = r"""
+<div class="card zyra-settings-v528">
+ <h3>Privacidade e visibilidade</h3>
+ <label class="zyra-setting">Quem pode ver o teu perfil <select id="zPrefProfile" class="field"><option value="public">Todos</option><option value="friends">Amigos</option><option value="private">Só eu</option></select></label>
+ <label class="zyra-setting">Quem pode enviar mensagens <select id="zPrefMessages" class="field"><option value="everyone">Todos</option><option value="friends">Amigos</option><option value="nobody">Ninguém</option></select></label>
+ <label class="zyra-setting"><span>Aceitar pedidos de amizade</span><input id="zPrefFriends" type="checkbox" class="toggle"></label>
+ <label class="zyra-setting"><span>Mostrar quando estou online</span><input id="zPrefOnline" type="checkbox" class="toggle"></label>
+ <label class="zyra-setting"><span>Rever identificações antes de aparecerem</span><input id="zPrefTagReview" type="checkbox" class="toggle"></label>
+ <h3>Notificações</h3>
+ <label class="zyra-setting"><span>Notificações na ZYRA</span><input id="zPrefNotifications" type="checkbox" class="toggle"></label>
+ <label class="zyra-setting"><span>Avisos por e-mail (preparado para integração)</span><input id="zPrefEmail" type="checkbox" class="toggle"></label>
+ <h3>Dados móveis e aparência</h3>
+ <label class="zyra-setting"><span>Poupança de dados móveis</span><input id="zPrefSaver" type="checkbox" class="toggle"></label>
+ <label class="zyra-setting"><span>Reprodução automática de vídeos</span><input id="zPrefAutoplay" type="checkbox" class="toggle"></label>
+ <label class="zyra-setting">Aparência <select id="zPrefTheme" class="field"><option value="dark">Modo escuro</option><option value="light">Modo claro</option></select></label>
+ <label class="zyra-setting">Idioma <select id="zPrefLanguage" class="field"><option value="pt">Português</option><option value="en">English</option><option value="fr">Français</option><option value="es">Español</option></select></label>
+ <button class="primary" onclick="saveZYRASettings528()">Guardar definições</button>
+</div>
+<div class="card"><h3>Segurança da conta</h3><input id="zCurrentPass" class="field" type="password" autocomplete="current-password" placeholder="Palavra-passe atual"><input id="zNewPass" class="field" type="password" autocomplete="new-password" placeholder="Nova palavra-passe (mínimo 8 caracteres)"><button class="primary" onclick="changeZYRAPassword528()">Alterar palavra-passe</button><p class="small">A alteração encerra as sessões existentes por segurança.</p></div>
+<div class="card"><h3>Os teus dados</h3><button class="account-tool" onclick="exportZYRAData528()"><b>Descarregar os meus dados</b><small>Exporta o estado da tua conta em JSON</small></button><button class="account-tool" onclick="loadZYRABlocked528()"><b>Ver utilizadores bloqueados</b><small>Consulta a tua lista de bloqueios</small></button><div id="zBlockedList" class="small"></div></div>
+"""
+# Insert settings extension inside the existing settings screen.
+idx=HTML.find('<section id="settings"')
+if idx>=0:
+    end=HTML.find('</section>',idx)
+    if end>=0: HTML=HTML[:end]+_ZYRA_V528_SETTINGS+HTML[end:]
+# Add admin users area to admin dashboard screen.
+admin_users_html=r"""<div class="card" id="zyraAdminUsers528"><h3>Gestão de utilizadores</h3><input id="zyraAdminSearch528" class="field" placeholder="Pesquisar nome ou e-mail" oninput="searchZYRAAdminUsers528()"><div id="zyraAdminUsersList528" class="small">Carrega para consultar utilizadores.</div><button class="actions" onclick="loadZYRAAdminUsers528()">Atualizar utilizadores</button></div><div class="card"><h3>Registo de ações administrativas</h3><div id="zyraAdminAudit528" class="small"></div><button onclick="loadZYRAAdminAudit528()">Atualizar registo</button></div>"""
+idx=HTML.find('<section id="stats"')
+if idx>=0:
+    end=HTML.find('</section>',idx)
+    if end>=0: HTML=HTML[:end]+admin_users_html+HTML[end:]
+
+_ZYRA_V528_JS = r"""
+<style>
+.zyra-settings-v528 h3{margin:18px 0 8px;color:#e5b5ff}.zyra-setting{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 4px;border-bottom:1px solid #49305a;font-size:14px}.zyra-setting select{max-width:55%;margin:0}.zyra-setting .toggle{width:22px;height:22px;flex:0 0 auto}.zyra-admin-user{padding:12px 4px;border-bottom:1px solid #49305a}.zyra-admin-user small{display:block;color:#bdaaca;overflow-wrap:anywhere}.zyra-admin-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}.zyra-admin-actions button{border:1px solid #70418b;border-radius:10px;background:#2a1838;padding:8px;font-size:12px}.zyra-admin-actions .danger{background:#541c36}.zyra-admin-user .status{font-size:11px;color:#dcaaff}
+body.zyra-light .zyra-setting{border-color:#e3d4eb;color:#24152f}body.zyra-light .zyra-admin-user{border-color:#e3d4eb}
+</style>
+<script>
+async function loadZYRASettings528(){try{const r=await socialRequest('/api/social/settings');const p=r.preferences||{};const map={zPrefProfile:'profile_visibility',zPrefMessages:'message_privacy',zPrefFriends:'friend_requests',zPrefOnline:'show_online',zPrefTagReview:'tag_review',zPrefNotifications:'notifications',zPrefEmail:'email_notifications',zPrefSaver:'data_saver',zPrefAutoplay:'autoplay',zPrefTheme:'theme',zPrefLanguage:'language'};for(const [id,key] of Object.entries(map)){const el=$(id);if(!el)continue;if(el.type==='checkbox')el.checked=!!p[key];else el.value=p[key]||el.value;} }
+catch(e){toast(e.message||'Não foi possível carregar as definições.')}}
+async function saveZYRASettings528(){const p={profile_visibility:$('zPrefProfile').value,message_privacy:$('zPrefMessages').value,friend_requests:$('zPrefFriends').checked,show_online:$('zPrefOnline').checked,tag_review:$('zPrefTagReview').checked,notifications:$('zPrefNotifications').checked,email_notifications:$('zPrefEmail').checked,data_saver:$('zPrefSaver').checked,autoplay:$('zPrefAutoplay').checked,theme:$('zPrefTheme').value,language:$('zPrefLanguage').value};try{const r=await socialRequest('/api/social/settings','POST',{preferences:p});document.body.classList.toggle('zyra-light',p.theme==='light');if(typeof data==='object'&&data.preferences)data.preferences={...(data.preferences||{}),...p};toast('Definições guardadas na tua conta.');}catch(e){toast(e.message||'Erro ao guardar.')}}
+async function changeZYRAPassword528(){const current=$('zCurrentPass').value,newp=$('zNewPass').value;if(!current||!newp){toast('Preenche as duas palavras-passe.');return}try{const r=await socialRequest('/api/social/password','POST',{current_password:current,new_password:newp});toast(r.message||'Palavra-passe alterada.');setTimeout(()=>location.reload(),1200)}catch(e){toast(e.message||'Não foi possível alterar a palavra-passe.')}}
+function exportZYRAData528(){const blob=new Blob([JSON.stringify({account:currentUser,profile:data,exported_at:new Date().toISOString()},null,2)],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='zyra-meus-dados.json';a.click();URL.revokeObjectURL(a.href)}
+async function unblockZYRAUser528(id){try{await socialRequest('/api/social/unblock','POST',{user_id:id});loadZYRABlocked528();toast('Utilizador desbloqueado.')}catch(e){toast(e.message)}}
+async function loadZYRABlocked528(){const box=$('zBlockedList');if(box)box.textContent='A consultar bloqueios…';try{const r=await socialRequest('/api/social/blocked');if(box)box.innerHTML=(r.users||[]).map(x=>`<div class="rowline"><span>${esc(x.name)}</span><button onclick="unblockZYRAUser528(${Number(x.id)})">Desbloquear</button></div>`).join('')||'Não tens utilizadores bloqueados.'}catch(e){if(box)box.textContent='A lista de bloqueios ainda não está disponível nesta versão do servidor.'}}
+async function loadZYRAAdminUsers528(term=''){const box=$('zyraAdminUsersList528');if(!box)return;box.textContent='A carregar…';try{const r=await socialRequest('/api/social/admin/users?q='+encodeURIComponent(term));box.innerHTML=(r.users||[]).map(u=>`<div class="zyra-admin-user"><b>${esc(u.name)}</b><small>${esc(u.email)} · #${Number(u.id)} · ${Number(u.posts)} publicações · ${Number(u.friends)} amigos</small><span class="status">Estado: ${esc(u.status)}</span><div class="zyra-admin-actions">${u.status==='active'?`<button onclick="adminUserAction528(${u.id},'suspend')">Suspender</button><button onclick="adminUserAction528(${u.id},'disable')">Desativar</button>`:`<button onclick="adminUserAction528(${u.id},'activate')">Reativar</button>`}<button class="danger" onclick="adminUserAction528(${u.id},'delete')">Eliminar conta</button></div></div>`).join('')||'Nenhum utilizador encontrado.'}catch(e){box.textContent=e.message||'Falha ao carregar utilizadores.'}}
+let zyraAdminSearchTimer528;function searchZYRAAdminUsers528(){clearTimeout(zyraAdminSearchTimer528);zyraAdminSearchTimer528=setTimeout(()=>loadZYRAAdminUsers528($('zyraAdminSearch528')?.value||''),300)}
+async function adminUserAction528(id,action){const labels={suspend:'suspender',disable:'desativar',activate:'reativar',delete:'eliminar'};if(!confirm('Confirmas '+labels[action]+' esta conta?'))return;let reason='Ação administrativa ZYRA';if(action==='suspend'||action==='disable'){reason=prompt('Motivo da ação (opcional):')||reason}try{await socialRequest('/api/social/admin/user-action','POST',{user_id:id,action,reason});toast('Ação administrativa concluída.');loadZYRAAdminUsers528($('zyraAdminSearch528')?.value||'');loadZYRAAdminAudit528()}catch(e){toast(e.message||'Ação não concluída.')}}
+async function loadZYRAAdminAudit528(){const box=$('zyraAdminAudit528');if(!box)return;try{const r=await socialRequest('/api/social/admin/audit');box.innerHTML=(r.actions||[]).map(a=>`<div class="rowline"><span><b>${esc(a.action)}</b><small class="small">${esc(a.admin_name)} · utilizador #${Number(a.target_user_id||0)} · ${esc(a.details)}</small></span></div>`).join('')||'Sem ações registadas.'}catch(e){box.textContent=e.message}}
+const zyraOpenAdmin528=window.openZYRAAdmin;window.openZYRAAdmin=async function(){if(typeof zyraOpenAdmin528==='function')await zyraOpenAdmin528();await loadZYRAAdminUsers528();await loadZYRAAdminAudit528()};
+const zyraGoSettings528=window.go;if(typeof zyraGoSettings528==='function')window.go=function(id,el){const r=zyraGoSettings528.apply(this,arguments);if(id==='settings')loadZYRASettings528();if(id==='stats'){loadZYRAAdminUsers528();loadZYRAAdminAudit528()}return r};
+document.addEventListener('DOMContentLoaded',()=>{if($('settings')?.classList.contains('active'))loadZYRASettings528()});
+</script>
+"""
+HTML=HTML.replace('</body></html>',_ZYRA_V528_JS+'</body></html>',1)
+HTML=re.sub(r'<title>ZYRA — [^<]+</title>','<title>ZYRA — V5.23.28</title>',HTML,count=1)
+
+
+# ZYRA V5.23.29 — painéis visíveis no menu e configuração de proprietário no Pydroid.
+_ZYRA_V529_UI = r"""
+<style>
+.zyra-dashboard-hub{padding:12px!important;margin:8px 0 16px!important;border:1px solid #65318a!important;background:linear-gradient(145deg,#241333,#160c20)!important}
+.zyra-hub-heading{padding:5px 8px 9px;border-bottom:1px solid #503061;margin-bottom:4px}.zyra-hub-heading b{display:block;font-size:17px}.zyra-hub-heading small{display:block;color:#bdaaca;font-size:11px;margin-top:3px}
+.zyra-dashboard-hub .dashboard-entry-button{border-bottom:1px solid #49305a}.zyra-dashboard-hub .dashboard-entry-button:last-child{border-bottom:0}
+.zyra-dashboard-hub .dashboard-entry-icon{font-size:23px}
+</style>
+<script>
+/* V5.23.29: os painéis passam a estar no menu principal, sem misturar permissões. */
+(function(){
+ const oldGo=window.go;
+ if(typeof oldGo==='function')window.go=function(id,el){const r=oldGo.apply(this,arguments);if(id==='professional')setTimeout(()=>window.openZYRAProfessional?.(),0);if(id==='stats')setTimeout(()=>window.openZYRAAdmin?.(),0);return r};
+ const oldAdmin=window.openZYRAAdmin;
+ if(typeof oldAdmin==='function')window.openZYRAAdmin=async function(){
+   await oldAdmin.apply(this,arguments);
+   try{await socialRequest('/api/social/admin/dashboard');const hub=document.getElementById('zyraAdminHubEntry');if(hub)hub.style.display='flex';}
+   catch(e){const hub=document.getElementById('zyraAdminHubEntry');if(hub)hub.style.display='none';}
+ };
+ async function checkAdminShortcut(){
+   const hub=document.getElementById('zyraAdminHubEntry');if(!hub)return;
+   try{await socialRequest('/api/social/admin/dashboard');hub.style.display='flex';}
+   catch(e){hub.style.display='none';}
+ }
+ document.addEventListener('DOMContentLoaded',()=>{checkAdminShortcut();if(document.getElementById('settings')?.classList.contains('active'))window.loadZYRASettings528?.()});
+ window.addEventListener('zyra:login',checkAdminShortcut);
+})();
+</script>
+"""
+_menu_needle='<section id="menu" class="screen"><h2 class="title">ZYRA</h2>'
+_menu_insert=_menu_needle+"""
+<div class="card zyra-dashboard-hub" id="zyraDashboardHub"><div class="zyra-hub-heading"><b>Centro de painéis</b><small>Ferramentas da tua conta e da plataforma</small></div><button class="dashboard-entry-button" type="button" onclick="go('professional')"><span class="dashboard-entry-icon">📈</span><span class="dashboard-entry-copy"><b>Painel Profissional</b><small>Estatísticas das tuas publicações, fotografias, Loops e comunidade</small></span><span class="dashboard-entry-chevron">›</span></button><button class="dashboard-entry-button" id="zyraAdminHubEntry" type="button" style="display:none" onclick="go('stats')"><span class="dashboard-entry-icon">🛡️</span><span class="dashboard-entry-copy"><b>Painel de Administração</b><small>Acesso exclusivo ao proprietário · Gestão e segurança da ZYRA</small></span><span class="dashboard-entry-chevron">›</span></button></div>"""
+if _menu_needle not in HTML: raise RuntimeError('Menu principal não encontrado para inserir os painéis.')
+HTML=HTML.replace(_menu_needle,_menu_insert,1)
+HTML = HTML.replace("</body></html>", _ZYRA_V529_UI + "</body></html>", 1)
+HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.29</title>', HTML, count=1)
+
+
 if __name__ == "__main__":
     init_db()
-    print("\nZYRA V5.23.25 iniciada!")
+    print("\nZYRA V5.23.29 iniciada!")
     print("Base de dados:", DB_PATH)
     print(f"Servidor pronto em {HOST}:{PORT}")
     print("Configuração web: HOST/PORT e caminho SQLite configuráveis por variáveis de ambiente.")
+    print("Admin Pydroid: cria ZYRA_ADMIN_CONFIG.json com {\"admin_emails\":[\"teu-email\"]} para autorizar a tua conta.")
     print("NOTA: configura HTTPS e um volume persistente no Railway antes de abrir ao público.")
     print("Servidor web pronto para alojamento. Usa armazenamento persistente para proteger a base de dados.")
     print("Para parar, interrompe a execução do Python.")
