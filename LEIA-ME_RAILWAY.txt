@@ -1,0 +1,37 @@
+ZYRA V5.23.26 — PUBLICAÇÃO NO RAILWAY
+
+FICHEIROS
+- ZYRA_V5_23_26_RAILWAY.py
+- Procfile
+- railway.json
+- requirements.txt
+
+CONFIGURAÇÃO NO RAILWAY
+1. Liga o repositório GitHub ao serviço existente da ZYRA.
+2. Associa um Railway Volume ao serviço e define Mount Path como /data.
+3. Em Variables, cria:
+   ZYRA_DATA_DIR = /data
+   ZYRA_ADMIN_EMAILS = o e-mail exato usado para entrar na conta proprietária da ZYRA
+4. Guarda as variáveis e faz o deploy.
+
+IMPORTANTE SOBRE A BASE DE DADOS
+A aplicação usa SQLite em /data/ZYRA.db quando ZYRA_DATA_DIR=/data.
+Se a instalação antiga guardava ZYRA.db fora de um volume persistente, não montes
+um volume vazio por cima antes de fazer uma cópia/migração da base antiga. Caso
+contrário, a aplicação poderá iniciar com uma base nova e parecer que as contas
+desapareceram. Confirma primeiro se existe uma cópia da ZYRA.db.
+
+PORTA
+O Railway define PORT automaticamente. Não precisas de criar PORT manualmente.
+
+PAINÉIS
+- Painel Profissional: disponível a cada utilizador e mostra métricas da sua conta.
+- Painel de Administração: aparece apenas para sessão de um e-mail listado em
+  ZYRA_ADMIN_EMAILS. A autorização é validada no servidor.
+
+LIMITAÇÕES AINDA EXISTENTES
+Esta correção prepara o arranque e corrige a separação dos painéis e a configuração
+de deploy. Não significa que todos os recursos estejam prontos para produção:
+ainda é necessário testar a aplicação real, cópias de segurança/restauro, limites de
+armazenamento de imagens/vídeos, proteção contra abuso e ações administrativas de
+bloqueio/eliminação de contas antes de abrir ao público.

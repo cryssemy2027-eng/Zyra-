@@ -1,0 +1,2 @@
+# ZYRA V5.23.26 usa apenas a biblioteca padrão do Python 3.
+# Não instalar pacotes adicionais.
