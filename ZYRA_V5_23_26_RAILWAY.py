@@ -5000,6 +5000,154 @@ HTML=re.sub(r'<title>.*?</title>','<title>ZYRA — V5.23.36</title>',HTML,count=
 
 HTML=re.sub(r'<title>.*?</title>','<title>ZYRA — V5.23.36</title>',HTML,count=1,flags=re.I)
 
+
+# ZYRA V5.23.37 — histórias reais e criação completa de grupos.
+HTML = HTML.replace('</body></html>', r"""
+<style id="zyra-stories-groups-v52337">
+.story{position:relative;flex:0 0 112px;width:112px;height:164px;border-radius:18px;overflow:hidden;background:#241331;border:2px solid #8b20ff;box-shadow:0 5px 18px #0005}
+.story img{width:100%;height:100%;object-fit:cover;display:block}
+.story .story-shade{position:absolute;inset:45% 0 0;background:linear-gradient(transparent,#000d)}
+.story strong{z-index:2;max-width:95px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.story .story-ring{position:absolute;z-index:2;top:8px;left:8px;width:35px;height:35px;border-radius:50%;border:2px solid #e83dcc;background:#160d22;display:grid;place-items:center;font-weight:800}
+.story.story-unseen{border-color:#23d875}.story.story-own{border-color:#9c45e9}
+.story.story-add{display:grid;place-items:center;background:linear-gradient(145deg,#251238,#100a18)}
+.story-add .add-circle{position:absolute;left:10px;top:10px;width:35px;height:35px;border-radius:50%;display:grid;place-items:center;background:linear-gradient(135deg,#8424ff,#ed35c7);font-size:25px}
+.story-view-content{min-height:48vh;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:12px;text-align:center}
+.story-view-content img{max-width:100%;max-height:58vh;object-fit:contain;border-radius:13px}
+.story-view-text{font-size:19px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere}
+.story-view-head{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px}
+.story-progress{height:4px;border-radius:5px;background:#ffffff35;overflow:hidden;margin:0 0 12px}
+.story-progress>span{display:block;height:100%;background:#ed35c7}
+#zyraStoryAudience{width:100%;margin:7px 0 10px}
+.zyra-group-form-grid{display:grid;grid-template-columns:1fr 1fr;gap:9px}
+.zyra-group-form-grid>*{min-width:0}
+.zyra-group-cover-preview{height:130px;border-radius:15px;border:1px dashed #9b53c4;background:linear-gradient(120deg,#28133d,#7622a5,#d52bb8);background-size:cover;background-position:center;display:grid;place-items:center;color:white;margin:8px 0}
+.zyra-group-form label{display:block;font-size:12px;color:#cdb6dd;margin:8px 0 3px}
+.zyra-group-form .field{margin:3px 0}
+@media(max-width:390px){.story{flex-basis:100px;width:100px;height:150px}.zyra-group-form-grid{grid-template-columns:1fr}}
+</style>
+<script id="zyra-stories-groups-v52337-js">
+(function(){
+  const $z=id=>document.getElementById(id);
+  let storyGroups=[],storyGroupIndex=0,storyItemIndex=0;
+  function zEsc(v){return typeof esc==='function'?esc(String(v??'')):String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+  async function compressImage(file,maxSide=1440,quality=.78){
+    if(!file||!file.type||!file.type.startsWith('image/'))throw new Error('Escolhe uma fotografia válida.');
+    let bitmap;
+    if(window.createImageBitmap) bitmap=await createImageBitmap(file);
+    else bitmap=await new Promise((resolve,reject)=>{const im=new Image(),u=URL.createObjectURL(file);im.onload=()=>{URL.revokeObjectURL(u);resolve(im)};im.onerror=()=>{URL.revokeObjectURL(u);reject(new Error('Não foi possível abrir a imagem.'))};im.src=u});
+    const scale=Math.min(1,maxSide/Math.max(bitmap.width,bitmap.height));
+    const canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(bitmap.width*scale));canvas.height=Math.max(1,Math.round(bitmap.height*scale));
+    const ctx=canvas.getContext('2d');ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);
+    if(bitmap.close)bitmap.close();
+    return canvas.toDataURL('image/jpeg',quality);
+  }
+  function openStoryCreate(){
+    const modal=$z('storyModal');if(!modal){toast('O formulário de histórias não está disponível.');return}
+    modal.classList.add('show');
+    const file=$z('storyFile');if(file){file.accept='image/*';file.removeAttribute('capture')}
+    const text=$z('storyText');if(text)text.placeholder='O que queres partilhar durante 24 horas?';
+    if(!$z('zyraStoryAudience')){
+      const label=document.createElement('label');label.textContent='Quem pode ver esta história?';label.style.cssText='display:block;margin-top:10px;font-size:13px;color:#d9c3e8';
+      const sel=document.createElement('select');sel.id='zyraStoryAudience';sel.className='field';
+      sel.innerHTML='<option value="friends">Amigos</option><option value="public">Público</option><option value="private">Só eu</option>';
+      const actions=modal.querySelector('.modalactions');if(actions)modal.querySelector('.modal').insertBefore(label,actions);if(actions)modal.querySelector('.modal').insertBefore(sel,actions);
+      const note=document.createElement('p');note.className='small';note.textContent='As histórias desaparecem automaticamente após 24 horas.';if(actions)modal.querySelector('.modal').insertBefore(note,actions);
+    }
+  }
+  async function loadStories(){
+    const rail=$z('stories');if(!rail)return;
+    try{
+      const response=await socialRequest('/api/social/stories');
+      const items=Array.isArray(response.stories)?response.stories:[];
+      const byUser=new Map();
+      items.forEach(st=>{const id=Number(st.user_id);if(!byUser.has(id))byUser.set(id,[]);byUser.get(id).push(st)});
+      storyGroups=Array.from(byUser.entries()).map(([uid,stories])=>({uid,stories:stories.sort((a,b)=>Number(a.created_at)-Number(b.created_at)),name:stories[0].name||'Membro ZYRA',avatar:stories[0].avatar||'',own:Number(currentUser?.id)===uid,unseen:stories.some(x=>!x.viewed)}));
+      storyGroups.sort((a,b)=>Number(b.own)-Number(a.own));
+      rail.replaceChildren();
+      const add=document.createElement('button');add.type='button';add.className='story story-add';add.innerHTML='<span class="add-circle">＋</span><strong>Adicionar história</strong>';add.onclick=openStoryCreate;rail.appendChild(add);
+      storyGroups.forEach((g,idx)=>{
+        const card=document.createElement('button');card.type='button';card.className='story '+(g.own?'story-own':g.unseen?'story-unseen':'');
+        if(g.stories[0].media_data){const im=document.createElement('img');im.src=g.stories[g.stories.length-1].media_data;im.alt='História de '+g.name;card.appendChild(im)}
+        const shade=document.createElement('span');shade.className='story-shade';card.appendChild(shade);
+        const ring=document.createElement('span');ring.className='story-ring';ring.textContent=g.avatar?'':(g.name.trim()[0]||'Z').toUpperCase();
+        if(g.avatar){ring.textContent='';const av=document.createElement('img');av.src=g.avatar;av.alt='';ring.appendChild(av);av.style.cssText='width:100%;height:100%;border-radius:50%;object-fit:cover'}
+        card.appendChild(ring);
+        const name=document.createElement('strong');name.textContent=g.own?'A tua história':g.name;card.appendChild(name);
+        card.onclick=()=>openStoryGroup(idx,0);rail.appendChild(card);
+      });
+    }catch(e){rail.innerHTML='<div class="small" style="padding:10px">Não foi possível carregar histórias. '+zEsc(e.message||'')+'</div>'}
+  }
+  function ensureStoryViewer(){
+    let modal=$z('viewModal');if(!modal)return null;
+    let box=$z('zyraStoryViewerBox');
+    if(!box){box=document.createElement('div');box.id='zyraStoryViewerBox';box.innerHTML='<div class="story-progress"><span id="zyraStoryProgress"></span></div><div class="story-view-head"><b id="zyraStoryAuthor">História</b><button type="button" class="miniAction" id="zyraStoryClose">Fechar ✕</button></div><div class="story-view-content" id="zyraStoryContent"></div><div class="modalactions"><button type="button" id="zyraStoryPrev">Anterior</button><button type="button" id="zyraStoryNext" class="primary">Seguinte</button></div>';const old=$z('storyViewer');if(old)old.replaceWith(box);else modal.querySelector('.modal').prepend(box);$z('zyraStoryClose').onclick=()=>closeModal('viewModal');$z('zyraStoryPrev').onclick=()=>stepStory(-1);$z('zyraStoryNext').onclick=()=>stepStory(1)}
+    return box;
+  }
+  async function openStoryGroup(groupIndex,itemIndex){
+    storyGroupIndex=groupIndex;storyItemIndex=itemIndex;const g=storyGroups[groupIndex];if(!g)return;
+    const box=ensureStoryViewer();if(!box)return;
+    const st=g.stories[itemIndex];if(!st)return;
+    const content=$z('zyraStoryContent');content.replaceChildren();
+    $z('zyraStoryAuthor').textContent=g.name+(g.own?' · A tua história':'');
+    $z('zyraStoryProgress').style.width=((itemIndex+1)/g.stories.length*100)+'%';
+    if(st.media_data){const im=document.createElement('img');im.src=st.media_data;im.alt='Fotografia da história';content.appendChild(im)}
+    if(st.body){const tx=document.createElement('div');tx.className='story-view-text';tx.textContent=st.body;content.appendChild(tx)}
+    if(!st.media_data&&!st.body){const tx=document.createElement('div');tx.className='story-view-text';tx.textContent='História sem conteúdo.';content.appendChild(tx)}
+    $z('zyraStoryPrev').disabled=(groupIndex===0&&itemIndex===0);
+    $z('zyraStoryNext').textContent=(itemIndex<g.stories.length-1||groupIndex<storyGroups.length-1)?'Seguinte':'Fechar';
+    $z('viewModal').classList.add('show');
+    if(!g.own&&!st.viewed){try{await socialRequest('/api/social/stories/view','POST',{story_id:Number(st.id)});st.viewed=1;const card=$z('stories')?.children[groupIndex+1];if(card)card.classList.remove('story-unseen')}catch(e){console.warn('Story view:',e.message)}}
+  }
+  function stepStory(delta){
+    const g=storyGroups[storyGroupIndex];if(!g)return;
+    let ni=storyItemIndex+delta,ng=storyGroupIndex;
+    if(ni>=g.stories.length){ng++;ni=0}
+    if(ni<0){ng--;ni=ng>=0?storyGroups[ng].stories.length-1:0}
+    if(ng<0||ng>=storyGroups.length){closeModal('viewModal');return}
+    openStoryGroup(ng,ni);
+  }
+  async function addStory(){
+    const text=($z('storyText')?.value||'').trim(),file=$z('storyFile')?.files?.[0],audience=$z('zyraStoryAudience')?.value||'friends';
+    if(!text&&!file){toast('Escreve algo ou escolhe uma fotografia.');return}
+    try{
+      const media=file?await compressImage(file):'';
+      if(media.length>7*1024*1024)throw new Error('A fotografia ainda está muito grande. Escolhe outra imagem.');
+      await socialRequest('/api/social/stories/create','POST',{text,media,media_type:media?'image':'text',audience});
+      if($z('storyText'))$z('storyText').value='';if($z('storyFile'))$z('storyFile').value='';
+      closeModal('storyModal');toast('História publicada! Ficará disponível durante 24 horas.');await loadStories();
+    }catch(e){toast(e.message||'Não foi possível publicar a história.')}
+  }
+  function viewStory(value){
+    const id=Number(value);
+    if(id){for(let i=0;i<storyGroups.length;i++){const j=storyGroups[i].stories.findIndex(x=>Number(x.id)===id);if(j>=0)return openStoryGroup(i,j)}}
+    const match=storyGroups.findIndex(g=>g.name===String(value));if(match>=0)return openStoryGroup(match,0);
+    toast('Esta história já não está disponível. Atualiza a lista e tenta novamente.');
+  }
+  function createGroupModal(){
+    let back=$z('zyraGroupCreateModal');if(back){back.classList.add('show');return}
+    back=document.createElement('div');back.id='zyraGroupCreateModal';back.className='modalback';back.innerHTML='<div class="modal zyra-group-form"><h2>＋ Criar grupo ZYRA</h2><p class="small">Cria um espaço para reunir pessoas com os mesmos interesses.</p><div id="zyraGroupCoverPreview" class="zyra-group-cover-preview">Imagem de capa do grupo</div><label>Fotografia de capa (opcional)</label><input id="zyraGroupCoverFile" class="field" type="file" accept="image/*"><label>Nome do grupo *</label><input id="zyraGroupName" class="field" maxlength="80" placeholder="Ex.: Cine Animes br"><div class="zyra-group-form-grid"><div><label>Categoria</label><select id="zyraGroupCategory" class="field"><option>Anime</option><option>Entretenimento</option><option>Tecnologia</option><option>Educação</option><option>Jogos</option><option>Comunidade</option><option>Negócios</option><option>Geral</option></select></div><div><label>Privacidade</label><select id="zyraGroupPrivacy" class="field"><option value="public">Público</option><option value="private">Privado</option></select></div></div><label>Descrição</label><textarea id="zyraGroupDescription" class="field" maxlength="500" placeholder="Explica o objetivo do grupo e o que os membros podem encontrar."></textarea><label>Regras do grupo</label><textarea id="zyraGroupRules" class="field" maxlength="2000" placeholder="1. Respeitar os membros&#10;2. Não fazer spam&#10;3. Publicar conteúdos relacionados com o tema."></textarea><p class="small">Nos grupos privados, a entrada depende de aprovação do administrador.</p><div class="modalactions"><button type="button" id="zyraGroupCancel">Cancelar</button><button type="button" class="primary" id="zyraGroupSubmit">Criar grupo</button></div></div>';
+    back.addEventListener('click',ev=>{if(ev.target===back)back.classList.remove('show')});document.body.appendChild(back);
+    $z('zyraGroupCancel').onclick=()=>back.classList.remove('show');
+    $z('zyraGroupCoverFile').onchange=async ev=>{const f=ev.target.files?.[0];if(!f)return;try{const d=await compressImage(f,1280,.76);$z('zyraGroupCoverPreview').style.backgroundImage='url('+d+')';$z('zyraGroupCoverPreview').textContent='';$z('zyraGroupCoverPreview').dataset.image=d}catch(e){toast(e.message)}};
+    $z('zyraGroupSubmit').onclick=async()=>{
+      const name=$z('zyraGroupName').value.trim();if(name.length<3){toast('O nome deve ter pelo menos 3 caracteres.');return}
+      const btn=$z('zyraGroupSubmit');btn.disabled=true;btn.textContent='A criar…';
+      try{const payload={name,category:$z('zyraGroupCategory').value,privacy:$z('zyraGroupPrivacy').value,description:$z('zyraGroupDescription').value.trim(),rules:$z('zyraGroupRules').value.trim(),cover:$z('zyraGroupCoverPreview').dataset.image||''};await socialRequest('/api/social/groups/create','POST',payload);back.classList.remove('show');toast('Grupo criado com sucesso!');if(typeof loadZYRAGroups==='function')await loadZYRAGroups()}
+      catch(e){toast(e.message||'Não foi possível criar o grupo.')}
+      finally{btn.disabled=false;btn.textContent='Criar grupo'}
+    };
+    back.classList.add('show');
+  }
+  window.openStoryCreate=openStoryCreate;window.addStory=addStory;window.renderStories=loadStories;window.loadZYRAStories=loadStories;window.viewStory=viewStory;window.createZYRAGroup=createGroupModal;
+  const oldGo=window.go;if(typeof oldGo==='function')window.go=function(id){const out=oldGo.apply(this,arguments);if(id==='home')loadStories();return out};
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',()=>{loadStories().catch(()=>{})},{once:true});else loadStories().catch(()=>{});
+  const app=$z('zyraApp');if(app&&window.MutationObserver){new MutationObserver(()=>{if(app.classList.contains('authenticated'))loadStories()}).observe(app,{attributes:true,attributeFilter:['class']})}
+})();
+</script>
+""" + '</body></html>', 1)
+HTML = re.sub(r'<title>.*?</title>', '<title>ZYRA — V5.23.37</title>', HTML, count=1, flags=re.I)
+
 if __name__ == "__main__":
     init_db()
     print("\nZYRA V5.23.35 iniciada!")
