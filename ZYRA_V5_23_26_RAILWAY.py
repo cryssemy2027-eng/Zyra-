@@ -5198,18 +5198,6 @@ HTML = re.sub(r'<title>.*?</title>', '<title>ZYRA — V5.23.40</title>', HTML, c
 HTML = HTML.replace('</body></html>', '<style id="zyra-groups-navigation-v52338">\n#zyraGroupsList{display:grid;grid-template-columns:1fr;gap:10px;background:transparent;border:0;padding:0}\n.zyra-group-card{display:flex;align-items:center;gap:12px;padding:11px;border:1px solid #49245f;border-radius:17px;background:linear-gradient(120deg,#21122f,#130b1d);text-align:left;width:100%;min-width:0}\n.zyra-group-card:active{transform:scale(.99)}.zyra-group-thumb{width:62px;height:62px;flex:0 0 62px;border-radius:14px;background:linear-gradient(135deg,#7820b8,#e735c6);background-size:cover;background-position:center;display:grid;place-items:center;font-size:26px;font-weight:900;overflow:hidden}\n.zyra-group-card-main{min-width:0;flex:1}.zyra-group-card-main b{display:block;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.zyra-group-card-main small{display:block;color:#c4afd4;font-size:12px;margin-top:5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.zyra-group-open{border:0;border-radius:18px;padding:9px 12px;background:linear-gradient(100deg,#801bff,#e52ac5);font-weight:700}\n.zyra-groups-toolbar{display:flex;gap:8px;overflow-x:auto;padding:4px 0 12px}.zyra-groups-toolbar button{white-space:nowrap;border:1px solid #55316a;border-radius:22px;padding:9px 14px;background:#21132e;color:#eadcf4}.zyra-groups-toolbar button.active{background:linear-gradient(100deg,#801bff,#e52ac5);border-color:transparent;color:#fff}\n.zyra-group-detail{padding:0!important;overflow:hidden}.zyra-group-cover{height:170px;background:linear-gradient(120deg,#35104e,#8b20ff,#ed35c7);background-size:cover;background-position:center;position:relative}.zyra-group-back{position:absolute;top:12px;left:12px;border:0;border-radius:22px;background:#100a18d9;padding:9px 13px}.zyra-group-head{padding:15px}.zyra-group-head h2{margin:0 0 7px;font-size:24px}.zyra-group-meta{color:#c8b3d8;font-size:13px}.zyra-group-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:13px}.zyra-group-tabs{display:flex;gap:7px;overflow-x:auto;padding:0 14px 13px;border-bottom:1px solid #49245f}.zyra-group-tabs button{white-space:nowrap;border:0;border-radius:18px;background:#2a1a38;padding:9px 13px;color:#eadcf4}.zyra-group-tabs button.active{background:linear-gradient(100deg,#801bff,#e52ac5)}.zyra-group-composer{margin:14px;padding:13px;border:1px solid #4d2a61;border-radius:17px;background:#1a1025}.zyra-group-composer textarea{min-height:75px}.zyra-group-post{margin:12px 14px;padding:14px;border:1px solid #48265c;border-radius:17px;background:#1a1025}.zyra-group-post p{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.45}.zyra-group-section-title{font-size:19px;margin:18px 14px 9px}.zyra-group-message{margin:12px 14px;padding:13px;border:1px solid #48265c;border-radius:16px;background:#150d20}\n</style>\n<script id="zyra-groups-navigation-v52338-js">\n(function(){\n const $g=id=>document.getElementById(id);\n let groupMode=\'mine\',activeGroupTab=\'posts\',activeGroupId=0;\n const escG=v=>typeof esc===\'function\'?esc(String(v??\'\')):String(v??\'\').replace(/[&<>"\']/g,c=>({\'&\':\'&amp;\',\'<\':\'&lt;\',\'>\':\'&gt;\',\'"\':\'&quot;\',"\'":\'&#39;\'}[c]));\n function groupListShell(){\n   const screen=$g(\'groups\');if(!screen)return;\n   let toolbar=$g(\'zyraGroupsToolbar\');if(!toolbar){toolbar=document.createElement(\'div\');toolbar.id=\'zyraGroupsToolbar\';toolbar.className=\'zyra-groups-toolbar\';const list=$g(\'zyraGroupsList\');const parent=list?.parentElement;if(parent)parent.insertBefore(toolbar,list)}\n   toolbar.innerHTML=`<button class="${groupMode===\'mine\'?\'active\':\'\'}" onclick="zyraSetGroupMode(\'mine\')">👥 Os meus grupos</button><button class="${groupMode===\'discover\'?\'active\':\'\'}" onclick="zyraSetGroupMode(\'discover\')">⌕ Descobrir</button><button class="${groupMode===\'posts\'?\'active\':\'\'}" onclick="zyraSetGroupMode(\'posts\')">▤ Publicações</button>`;\n }\n window.zyraSetGroupMode=function(mode){groupMode=mode;groupListShell();loadZYRAGroups()};\n window.loadZYRAGroups=async function(){\n   const box=$g(\'zyraGroupsList\'),detail=$g(\'zyraGroupDetail\');if(!box)return;\n   if(detail){detail.style.display=\'none\';detail.innerHTML=\'\'}box.style.display=\'grid\';groupListShell();box.innerHTML=\'<div class="empty">A carregar grupos…</div>\';\n   try{\n     const r=await socialRequest(\'/api/social/groups\');let groups=Array.isArray(r.groups)?r.groups:[];\n     window.zyraGroupCache=groups;\n     if(groupMode===\'mine\')groups=groups.filter(g=>g.joined||Number(g.owner_id)===Number(currentUser?.id));\n     else if(groupMode===\'discover\')groups=groups.filter(g=>!g.joined&&Number(g.owner_id)!==Number(currentUser?.id));\n     box.className=groups.length?\'\':\'empty\';\n     if(!groups.length){box.innerHTML=groupMode===\'mine\'?\'Ainda não participas em grupos. Cria o teu primeiro grupo ou descobre comunidades.\':\'Ainda não há outros grupos disponíveis. Podes criar o primeiro!\';return}\n     box.innerHTML=groups.map(g=>`<button type="button" class="zyra-group-card" onclick="openZYRAGroup(${Number(g.id)})"><span class="zyra-group-thumb" style="${g.cover?`background-image:url(\'${String(g.cover).replace(/\'/g,\'%27\')}\')`:\'\'}">${g.cover?\'\':escG((g.name||\'Z\').slice(0,1).toUpperCase())}</span><span class="zyra-group-card-main"><b>${escG(g.name)}</b><small>${escG(g.category||\'Comunidade\')} · ${Number(g.members||0)} membros</small><small>${g.privacy===\'private\'?\'🔒 Privado\':\'🌐 Público\'} · ${g.joined?\'Já participas\':\'Ver grupo\'}</small></span><span class="zyra-group-open">Abrir</span></button>`).join(\'\');\n   }catch(e){box.className=\'empty\';box.textContent=\'Não foi possível carregar os grupos: \'+(e.message||\'erro desconhecido\')}\n };\n window.openZYRAGroup=async function(id){\n   const box=$g(\'zyraGroupDetail\'),list=$g(\'zyraGroupsList\'),toolbar=$g(\'zyraGroupsToolbar\');if(!box)return;\n   activeGroupId=Number(id);if(list)list.style.display=\'none\';if(toolbar)toolbar.style.display=\'none\';box.style.display=\'block\';box.className=\'module-card zyra-group-detail\';box.innerHTML=\'<div class="empty">A abrir grupo…</div>\';\n   try{\n     const r=await socialRequest(\'/api/social/groups/detail?id=\'+activeGroupId),g=r.group;if(!g)throw new Error(\'Grupo não encontrado.\');\n     const cover=g.cover?`background-image:url(\'${String(g.cover).replace(/\'/g,\'%27\')}\')`:\'\';\n     const canPost=!!g.joined;\n     box.innerHTML=`<div class="zyra-group-cover" style="${cover}"><button class="zyra-group-back" onclick="closeZYRAGroup()">← Voltar aos grupos</button></div><div class="zyra-group-head"><h2>${escG(g.name)}</h2><div class="zyra-group-meta">${g.privacy===\'private\'?\'🔒 Grupo privado\':\'🌐 Grupo público\'} · ${Number(g.members||0)} membros · ${escG(g.category||\'Geral\')}</div><p>${escG(g.description||\'Bem-vindo à comunidade \'+g.name+\'.\')}</p><div class="zyra-group-actions">${canPost?\'<span class="pill">✓ És membro</span>\':(g.privacy===\'private\'?`<button class="primary" onclick="requestZYRAGroup(${activeGroupId})">Pedir para participar</button>`:`<button class="primary" onclick="joinZYRAGroup(${activeGroupId});setTimeout(()=>openZYRAGroup(${activeGroupId}),500)">＋ Participar</button>`)}<button class="pill" onclick="shareZYRAGroup(${activeGroupId},\'${escG(g.name).replace(/\'/g,\'\\\\\\\'\')}\')">↗ Convidar / Partilhar</button></div></div><div class="zyra-group-tabs"><button class="${activeGroupTab===\'posts\'?\'active\':\'\'}" onclick="zyraGroupTab(\'posts\')">Publicações</button><button class="${activeGroupTab===\'photos\'?\'active\':\'\'}" onclick="zyraGroupTab(\'photos\')">Fotos</button><button class="${activeGroupTab===\'notices\'?\'active\':\'\'}" onclick="zyraGroupTab(\'notices\')">Avisos</button><button class="${activeGroupTab===\'events\'?\'active\':\'\'}" onclick="zyraGroupTab(\'events\')">Eventos</button><button class="${activeGroupTab===\'chat\'?\'active\':\'\'}" onclick="zyraGroupTab(\'chat\')">Conversa</button></div><div id="zyraGroupTabContent"></div>`;\n     renderGroupTab(g,r);\n   }catch(e){box.innerHTML=`<button class="pill" onclick="closeZYRAGroup()">← Voltar</button><div class="empty">${escG(e.message||\'Não foi possível abrir este grupo.\')}</div>`}\n };\n function renderGroupTab(g,r){\n   const target=$g(\'zyraGroupTabContent\');if(!target)return;\n   if(activeGroupTab===\'posts\'){\n     target.innerHTML=`${g.joined?`<div class="zyra-group-composer"><b>Partilha com o grupo</b><textarea id="groupPostText" class="field" placeholder="O que queres partilhar com os membros?"></textarea><button class="primary" onclick="publishGroupPost(${Number(g.id)})">Publicar</button></div>`:\'<div class="empty" style="margin:14px">Participa no grupo para poderes publicar.</div>\'}<h3 class="zyra-group-section-title">Novas publicações</h3>${(r.posts||[]).length?(r.posts||[]).map(p=>`<article class="zyra-group-post"><b>${escG(p.name)}</b><small class="small" style="display:block">${escG(p.created_at||\'\')}</small><p>${escG(p.body)}</p></article>`).join(\'\'):\'<div class="empty" style="margin:14px">Ainda não há publicações. Sê a primeira pessoa a partilhar algo!</div>\'}`;\n   }else if(activeGroupTab===\'chat\'){\n     target.innerHTML=`<h3 class="zyra-group-section-title">💬 Conversa do grupo</h3><div class="zyra-group-message">${(r.messages||[]).length?(r.messages||[]).slice().reverse().map(m=>`<div class="rowline"><div><b>${escG(m.name)}</b><p>${escG(m.body)}</p></div></div>`).join(\'\'):\'Ainda não há mensagens. Começa a conversa!\'}</div>${g.joined?`<div class="zyra-group-composer"><textarea id="groupMessageText" class="field" placeholder="Escreve uma mensagem para os membros…"></textarea><button class="primary" onclick="sendGroupMessage(${Number(g.id)})">Enviar mensagem</button></div>`:\'\'}`;\n   }else{\n     const label={photos:\'Fotografias\',notices:\'Avisos\',events:\'Eventos\'}[activeGroupTab];target.innerHTML=`<div class="empty" style="margin:14px"><b>${label}</b><p>Esta área será ativada quando a ZYRA tiver as ferramentas próprias de ${label.toLowerCase()} para grupos. As publicações e a conversa já estão disponíveis.</p></div>`;\n   }\n }\n window.zyraGroupTab=function(tab){activeGroupTab=tab;openZYRAGroup(activeGroupId)};\n window.closeZYRAGroup=function(){const box=$g(\'zyraGroupDetail\'),list=$g(\'zyraGroupsList\'),toolbar=$g(\'zyraGroupsToolbar\');if(box){box.style.display=\'none\';box.innerHTML=\'\'}if(list)list.style.display=\'grid\';if(toolbar)toolbar.style.display=\'flex\';loadZYRAGroups()};\n window.requestZYRAGroup=async function(id){try{await socialRequest(\'/api/social/groups/request\',\'POST\',{group_id:Number(id)});toast(\'Pedido enviado ao administrador.\')}catch(e){toast(e.message||\'Não foi possível enviar o pedido.\')}};\n window.shareZYRAGroup=function(id,name){const url=location.origin+\'/#group-\'+Number(id);if(navigator.share)navigator.share({title:\'Grupo \'+name,text:\'Entra no grupo da ZYRA\',url}).catch(()=>{});else if(navigator.clipboard)navigator.clipboard.writeText(url).then(()=>toast(\'Ligação do grupo copiada.\')).catch(()=>toast(url));else toast(url)};\n window.publishGroupPost=async function(id){const el=$g(\'groupPostText\'),text=(el?.value||\'\').trim();if(!text){toast(\'Escreve algo antes de publicar.\');return}try{await socialRequest(\'/api/social/groups/post\',\'POST\',{group_id:Number(id),text});toast(\'Publicação adicionada!\');await openZYRAGroup(id)}catch(e){toast(e.message||\'Não foi possível publicar.\')}};\n window.sendGroupMessage=async function(id){const el=$g(\'groupMessageText\'),text=(el?.value||\'\').trim();if(!text){toast(\'Escreve uma mensagem.\');return}try{await socialRequest(\'/api/social/groups/message\',\'POST\',{group_id:Number(id),text});toast(\'Mensagem enviada!\');activeGroupTab=\'chat\';await openZYRAGroup(id)}catch(e){toast(e.message||\'Não foi possível enviar.\')}};\n const oldJoin=window.joinZYRAGroup;window.joinZYRAGroup=async function(id){try{if(typeof oldJoin===\'function\')await oldJoin(id);else await socialRequest(\'/api/social/groups/join\',\'POST\',{group_id:Number(id)});await loadZYRAGroups()}catch(e){toast(e.message||\'Não foi possível participar.\')}};\n})();\n</script>\n' + '</body></html>', 1)
 HTML = re.sub(r'<title>.*?</title>', '<title>ZYRA — V5.23.40</title>', HTML, count=1, flags=re.I)
 
-if __name__ == "__main__":
-    init_db()
-    print("\nZYRA V5.23.40 iniciada!")
-    print("Base de dados:", DB_PATH)
-    print(f"Servidor pronto em {HOST}:{PORT}")
-    print("Recuperação de palavra-passe: configura SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, SMTP_FROM e ZYRA_PUBLIC_URL no Railway.")
-    print("NOTA: configura HTTPS e um Volume persistente no Railway antes de abrir ao público.")
-    try:
-        ThreadingHTTPServer((HOST, PORT), ZYRAHandler).serve_forever()
-    except KeyboardInterrupt:
-        print("\\nServidor ZYRA encerrado.")
-
 HTML = HTML.replace('</body></html>', r'''<style id="zyra-groups-immersive-v52340">
 body.zyra-group-fullscreen{padding:0!important;overflow:hidden}
 body.zyra-group-fullscreen .top,body.zyra-group-fullscreen .bottom{display:none!important}
@@ -5271,3 +5259,168 @@ HTML = HTML.replace('</body></html>', r'''<script id="zyra-group-interactions-v5
  if(typeof oldOpen==='function')window.openZYRAGroup=async function(id){active=Number(id);await oldOpen.apply(this,arguments);setTimeout(()=>refreshGroup().catch(e=>console.warn(e)),120)};
 })();
 </script></body></html>''', 1)
+
+
+# V5.23.41 — entrada imersiva dos grupos: garante que a navegação global desaparece.
+HTML = HTML.replace('</body></html>', r'''<style id="zyra-group-fullscreen-v52341">
+body.zyra-group-fullscreen{padding:0!important;margin:0!important;overflow:hidden!important}
+body.zyra-group-fullscreen .top,body.zyra-group-fullscreen .bottom,
+body.zyra-group-fullscreen header.top,body.zyra-group-fullscreen nav.bottom{display:none!important;visibility:hidden!important;height:0!important;min-height:0!important;overflow:hidden!important}
+body.zyra-group-fullscreen #groups{display:block!important;position:fixed!important;inset:0!important;width:100vw!important;height:100dvh!important;max-width:none!important;z-index:99999!important;overflow-y:auto!important;overscroll-behavior:contain;background:#08040e!important;padding:0!important;margin:0!important}
+body.zyra-group-fullscreen #zyraGroupDetail{display:block!important;position:relative!important;width:100%!important;max-width:none!important;min-height:100dvh!important;margin:0!important;border:0!important;border-radius:0!important;padding:0 0 calc(24px + env(safe-area-inset-bottom))!important;background:#100918!important;overflow:visible!important}
+body.zyra-group-fullscreen #zyraGroupsList,body.zyra-group-fullscreen #zyraGroupsToolbar{display:none!important}
+body.zyra-group-fullscreen .zyra-group-cover{height:clamp(190px,34vh,300px)!important;border-radius:0!important}
+body.zyra-group-fullscreen .zyra-group-tabs{position:sticky!important;top:0!important;z-index:8!important;background:#130b1d!important;padding:10px 8px!important}
+</style>
+<script id="zyra-group-fullscreen-v52341-js">
+(function(){
+  const activate=()=>{document.body.classList.add('zyra-group-fullscreen');document.body.style.paddingBottom='0'};
+  const deactivate=()=>{document.body.classList.remove('zyra-group-fullscreen');document.body.style.paddingBottom=''};
+  const previousOpen=window.openZYRAGroup;
+  if(typeof previousOpen==='function'){
+    window.openZYRAGroup=async function(id){activate();try{return await previousOpen.apply(this,arguments)}finally{activate()}};
+  }
+  const previousClose=window.closeZYRAGroup;
+  if(typeof previousClose==='function')window.closeZYRAGroup=function(){deactivate();return previousClose.apply(this,arguments)};
+  document.addEventListener('click',function(ev){if(ev.target.closest('.zyra-group-card'))activate();if(ev.target.closest('.zyra-group-back'))deactivate()},true);
+  window.addEventListener('pageshow',function(){if(!document.getElementById('zyraGroupDetail')?.innerHTML.trim())deactivate()});
+})();
+</script></body></html>''', 1)
+HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.41</title>', HTML, count=1)
+
+# V5.23.42 — experiência de grupo imersiva inspirada na referência enviada.
+HTML = HTML.replace('</body></html>', r'''<style id="zyra-group-experience-v52342">
+body.zyra-group-fullscreen{padding:0!important;overflow:hidden!important}
+body.zyra-group-fullscreen .top,body.zyra-group-fullscreen .bottom{display:none!important}
+body.zyra-group-fullscreen #groups{display:block!important;position:fixed!important;inset:0!important;width:100vw!important;height:100dvh!important;max-width:none!important;margin:0!important;padding:0!important;z-index:999999!important;overflow-y:auto!important;overscroll-behavior:contain;background:#090510!important}
+body.zyra-group-fullscreen #zyraGroupDetail{display:block!important;width:100%!important;max-width:none!important;min-height:100dvh!important;margin:0!important;padding:0 0 calc(28px + env(safe-area-inset-bottom))!important;border:0!important;border-radius:0!important;background:#100918!important;overflow:visible!important}
+.zyra-group-appbar{height:62px;position:sticky;top:0;z-index:30;display:flex;align-items:center;gap:12px;padding:0 14px;background:#12091df2;backdrop-filter:blur(16px);border-bottom:1px solid #4b2361}
+.zyra-group-appbar button{width:40px;height:40px;border:0;border-radius:50%;background:#281438;color:#fff;font-size:22px;display:grid;place-items:center;flex:0 0 40px}
+.zyra-group-appbar .zyra-group-appname{min-width:0;flex:1;font-size:17px;font-weight:850;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.zyra-group-appbar .zyra-group-appname small{display:block;font-size:10px;color:#c9afd9;font-weight:500}
+.zyra-group-cover{height:clamp(190px,34vh,310px)!important;border-radius:0!important;background-size:cover!important;background-position:center!important;position:relative!important}
+.zyra-group-cover:after{content:"";position:absolute;inset:35% 0 0;background:linear-gradient(transparent,#09051099);pointer-events:none}
+.zyra-group-head{padding:18px 17px 15px!important;background:linear-gradient(180deg,#1c1029,#130b1d)!important}
+.zyra-group-head h2{font-size:clamp(24px,6vw,30px)!important;margin:0 0 8px!important;line-height:1.12}
+.zyra-group-meta{font-size:13px!important;color:#d4c1e1!important}
+.zyra-group-head>p{font-size:15px;line-height:1.45;color:#f0e7f5;margin:11px 0 14px}
+.zyra-group-actions{display:flex;gap:9px;align-items:center;flex-wrap:wrap;margin-top:14px!important}
+.zyra-group-actions .pill,.zyra-group-actions .primary{min-height:43px}
+.zyra-group-tabs{position:sticky!important;top:62px!important;z-index:20!important;display:flex!important;gap:7px!important;overflow-x:auto!important;padding:11px 12px!important;background:#120a1cf5!important;border-bottom:1px solid #4b2361!important;scrollbar-width:none}
+.zyra-group-tabs button{flex:0 0 auto;min-height:40px;padding:9px 15px!important;border-radius:22px!important;background:#281638!important;border:1px solid #4a2a5d!important;color:#e9d9f3!important;font-weight:700}
+.zyra-group-tabs button.active{background:linear-gradient(100deg,#801bff,#e52ac5)!important;border-color:transparent!important;color:white!important}
+.zyra-group-composer{margin:15px 13px!important;padding:14px!important;border-radius:20px!important;background:#1b1028!important;border:1px solid #593071!important}
+.zyra-group-composer>b{display:block;font-size:17px;margin-bottom:10px}
+.zyra-group-composer textarea{width:100%;min-height:82px!important;border-radius:16px!important;background:#100918!important;border:1px solid #513464!important;color:white!important;padding:13px!important}
+.zyra-group-camera-row{display:flex;align-items:center;gap:10px;margin-top:10px}
+.zyra-group-camera{width:48px;height:46px;border-radius:15px;border:1px solid #9b43d0;background:linear-gradient(135deg,#7d1cff,#e32ac5);display:grid;place-items:center;box-shadow:0 0 16px #9d36d955}
+.zyra-group-camera svg{width:24px;height:24px;stroke:white;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.zyra-group-camera-label{font-size:12px;color:#cdb9da;flex:1}
+.zyra-group-publish{min-height:44px;padding:10px 20px!important}
+.zyra-group-post{margin:13px!important;padding:15px!important;border-radius:19px!important;background:#1a1026!important;border:1px solid #4c2a61!important}
+.zyra-group-post-actions{display:flex;gap:8px;flex-wrap:wrap;padding-top:11px;margin-top:10px;border-top:1px solid #422451}
+.zyra-group-post-actions button{border:0;border-radius:20px;background:#2a1938;color:#f3e8fa;padding:9px 13px}
+.zyra-group-comment{font-size:13px;padding:7px 9px;margin-top:7px;border-radius:12px;background:#251532;color:#eee}
+.zyra-group-admin{margin:14px;padding:15px;border:1px solid #713d8e;border-radius:18px;background:#1c1029}
+@media(min-width:760px){body.zyra-group-fullscreen #zyraGroupDetail{max-width:900px!important;margin:0 auto!important}.zyra-group-cover{height:300px!important}}
+</style>
+<script id="zyra-group-experience-v52342-js">
+(function(){
+ const $=id=>document.getElementById(id);let active=0,originalParent=null,originalNext=null;
+ function enterShell(){const screen=$('groups'),detail=$('zyraGroupDetail');if(!screen||!detail)return;if(!originalParent){originalParent=detail.parentElement;originalNext=detail.nextSibling}if(detail.parentElement!==screen)screen.appendChild(detail);Array.from(screen.children).forEach(el=>{if(el!==detail){el.dataset.zyraGroupHidden='1';el.style.setProperty('display','none','important')}});detail.style.display='block';document.body.classList.add('zyra-group-fullscreen');document.body.style.paddingBottom='0'}
+ function leaveShell(){const screen=$('groups'),detail=$('zyraGroupDetail');document.body.classList.remove('zyra-group-fullscreen');document.body.style.paddingBottom='';if(screen)Array.from(screen.children).forEach(el=>{if(el.dataset.zyraGroupHidden){el.style.removeProperty('display');delete el.dataset.zyraGroupHidden}});if(detail&&originalParent&&detail.parentElement===screen){if(originalNext&&originalNext.parentNode===originalParent)originalParent.insertBefore(detail,originalNext);else originalParent.appendChild(detail)}}
+ function appbar(g){const detail=$('zyraGroupDetail');if(!detail)return;detail.querySelector('.zyra-group-appbar')?.remove();const bar=document.createElement('div');bar.className='zyra-group-appbar';const back=document.createElement('button');back.type='button';back.setAttribute('aria-label','Voltar aos grupos');back.textContent='‹';back.onclick=()=>window.closeZYRAGroup?.();const name=document.createElement('div');name.className='zyra-group-appname';name.textContent=g.name||'Grupo ZYRA';const sub=document.createElement('small');sub.textContent='Comunidade ZYRA';name.append(sub);const search=document.createElement('button');search.type='button';search.setAttribute('aria-label','Pesquisar no grupo');search.textContent='⌕';search.onclick=()=>{const q=prompt('Pesquisar publicações neste grupo:');if(q===null)return;const term=q.trim().toLocaleLowerCase();detail.querySelectorAll('.zyra-group-post').forEach(card=>card.style.display=!term||card.textContent.toLocaleLowerCase().includes(term)?'':'none')};const more=document.createElement('button');more.type='button';more.setAttribute('aria-label','Opções do grupo');more.textContent='⋯';more.onclick=()=>{const admin=detail.querySelector('[data-zyra-admin]');if(admin){admin.click();return}const pick=prompt('Opções do grupo: 1 para partilhar; 2 para pesquisar publicações.');if(pick==='1')window.shareZYRAGroup?.(active,g.name);else if(pick==='2')search.click()};bar.append(back,name,search,more);detail.insertBefore(bar,detail.firstChild)}
+ function addCamera(gid){const composer=$('zyraGroupTabContent')?.querySelector('.zyra-group-composer');if(!composer)return;const legacyInput=$('groupPostPhoto');if(legacyInput){legacyInput.accept='image/*,video/mp4,video/webm,video/quicktime';const legacyLabel=legacyInput.closest('label');if(legacyLabel){legacyLabel.title='Adicionar fotografia ou Loop';legacyLabel.setAttribute('aria-label','Adicionar fotografia ou Loop')}const legacyName=$('groupPhotoName');if(legacyName&&!legacyInput.files?.length)legacyName.textContent='Fotografia / Loop';return}if(composer.querySelector('.zyra-group-camera-row'))return;composer.querySelector('button[onclick^="publishGroupPost"]')?.remove();const row=document.createElement('div');row.className='zyra-group-camera-row';const input=document.createElement('input');input.type='file';input.accept='image/*,video/mp4,video/webm,video/quicktime';input.hidden=true;input.id='zyraGroupMediaPick';const camera=document.createElement('button');camera.type='button';camera.className='zyra-group-camera';camera.setAttribute('aria-label','Adicionar fotografia ou Loop');camera.innerHTML='<svg viewBox="0 0 24 24"><path d="M4 7h3l1.6-2h6.8L17 7h3a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 20 19H4a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 4 7Z"/><circle cx="12" cy="12.5" r="3.5"/></svg>';const label=document.createElement('span');label.className='zyra-group-camera-label';label.textContent='Adicionar fotografia ou Loop';const publish=document.createElement('button');publish.type='button';publish.className='primary zyra-group-publish';publish.textContent='Publicar';camera.onclick=()=>input.click();input.onchange=()=>{const f=input.files?.[0];label.textContent=f?f.name:'Adicionar fotografia ou Loop'};publish.onclick=async()=>{const text=(composer.querySelector('textarea')?.value||'').trim(),file=input.files?.[0];if(!text&&!file){toast('Escreve algo ou escolhe uma fotografia/Loop.');return}try{let media='',media_type='';if(file){if(!file.type.startsWith('image/')&&!file.type.startsWith('video/'))throw new Error('Escolhe uma fotografia ou vídeo válido.');if(file.size>7*1024*1024)throw new Error('O ficheiro deve ter no máximo 7 MB.');media_type=file.type;if(file.type.startsWith('image/')&&typeof compressImage==='function')media=await compressImage(file,1280,.76);else media=await new Promise((resolve,reject)=>{const rd=new FileReader();rd.onload=()=>resolve(String(rd.result));rd.onerror=()=>reject(new Error('Não foi possível ler o ficheiro.'));rd.readAsDataURL(file)})}await socialRequest('/api/social/groups/post','POST',{group_id:gid,text,media,media_type});toast('Publicado no grupo!');await window.openZYRAGroup(gid)}catch(e){toast(e.message||'Não foi possível publicar.')}};row.append(camera,label,publish);composer.append(input,row)}
+ async function decorate(){const detail=$('zyraGroupDetail');if(!detail)return;try{const r=await socialRequest('/api/social/groups/detail?id='+active);const g=r.group||{};appbar(g);const back=detail.querySelector('.zyra-group-back');if(back)back.remove();const meta=detail.querySelector('.zyra-group-meta');if(meta)meta.textContent=(g.privacy==='private'?'🔒 Grupo privado':'🌐 Grupo público')+' · '+Number(g.members||0)+' membros · '+(g.category||'Comunidade')+(g.my_role==='admin'?' · Administrador':g.my_role==='moderator'?' · Moderador':'');if($('zyraGroupTabContent')&&!detail.querySelector('.zyra-group-message'))addCamera(active)}catch(e){}}
+ const previousOpen=window.openZYRAGroup;if(typeof previousOpen==='function')window.openZYRAGroup=async function(id){active=Number(id);enterShell();const out=await previousOpen.apply(this,arguments);enterShell();setTimeout(decorate,220);return out};
+ const previousClose=window.closeZYRAGroup;if(typeof previousClose==='function')window.closeZYRAGroup=function(){leaveShell();return previousClose.apply(this,arguments)};
+ const previousTab=window.zyraGroupTab;if(typeof previousTab==='function')window.zyraGroupTab=function(tab){const out=previousTab.apply(this,arguments);setTimeout(()=>{enterShell();decorate()},260);return out};
+ document.addEventListener('click',e=>{if(e.target.closest('.zyra-group-card'))setTimeout(enterShell,0)},true);
+})();
+</script></body></html>''', 1)
+HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.42</title>', HTML, count=1)
+
+
+# V5.23.43 — atualização segura da capa do grupo pelo administrador.
+_ZYRA_V52343_PREVIOUS_POST = ZYRAHandler.do_POST
+def _zyra_v52343_post(self):
+    if self.path == '/api/social/groups/cover':
+        user = self.current_user()
+        if not user:
+            self.send_json(401, {'error':'Inicia sessão para continuar.'}); return
+        try:
+            payload = self.read_json()
+            gid = int(payload.get('group_id') or 0)
+            cover = str(payload.get('cover') or '')
+            if not cover.startswith('data:image/') or len(cover.encode('utf-8')) > 5*1024*1024:
+                self.send_json(400, {'error':'Imagem inválida ou demasiado grande. Escolhe uma fotografia mais pequena.'}); return
+            with connect_db() as db:
+                group = db.execute('SELECT id FROM social_groups WHERE id=?',(gid,)).fetchone()
+                if not group:
+                    self.send_json(404, {'error':'Grupo não encontrado.'}); return
+                admin = db.execute("SELECT 1 FROM social_group_members WHERE group_id=? AND user_id=? AND role='admin'",(gid,user['id'])).fetchone()
+                if not admin:
+                    self.send_json(403, {'error':'Só o administrador do grupo pode alterar a fotografia de capa.'}); return
+                db.execute('UPDATE social_groups SET cover=? WHERE id=?',(cover,gid))
+            self.send_json(200, {'ok':True,'message':'Fotografia de capa atualizada.'}); return
+        except (ValueError, TypeError) as e:
+            self.send_json(400, {'error':'Pedido inválido: '+str(e)}); return
+        except Exception:
+            traceback.print_exc()
+            self.send_json(500, {'error':'Não foi possível atualizar a capa.'}); return
+    return _ZYRA_V52343_PREVIOUS_POST(self)
+ZYRAHandler.do_POST = _zyra_v52343_post
+
+
+# V5.23.43 — botão para substituir a fotografia de capa nas ferramentas de administração.
+HTML = HTML.replace('</body></html>', r'''<style id="zyra-group-cover-edit-v52343">
+.zyra-cover-edit{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:10px 0 16px;padding:12px;border:1px solid #60327a;border-radius:15px;background:#241332}
+.zyra-cover-edit button{border:0;border-radius:22px;padding:10px 15px;background:linear-gradient(100deg,#801bff,#e52ac5);font-weight:750}
+.zyra-cover-edit small{color:#cdb9da}
+</style>
+<script id="zyra-group-cover-edit-v52343-js">
+(function(){
+ const originalOpen=window.openZYRAGroup;
+ const $=id=>document.getElementById(id);
+ function addCoverEditor(panel){
+   if(!panel||panel.querySelector('.zyra-cover-edit'))return;
+   const box=document.createElement('div');box.className='zyra-cover-edit';
+   const input=document.createElement('input');input.type='file';input.accept='image/*';input.hidden=true;
+   const button=document.createElement('button');button.type='button';button.textContent='📷 Alterar fotografia de capa';
+   const hint=document.createElement('small');hint.textContent='Só o administrador pode alterar a capa.';
+   button.onclick=()=>input.click();
+   input.onchange=async()=>{
+     const file=input.files&&input.files[0];if(!file)return;
+     if(!file.type.startsWith('image/')){toast('Escolhe uma fotografia válida.');input.value='';return;}
+     try{
+       let data=await compressImage(file,1280,.72);
+       if(data.length>4.8*1024*1024)throw new Error('A imagem continua demasiado grande. Escolhe outra fotografia.');
+       button.disabled=true;button.textContent='A atualizar…';
+       await socialRequest('/api/social/groups/cover','POST',{group_id:Number(window.zyraActiveGroupId||0),cover:data});
+       toast('Fotografia de capa atualizada!');
+       if(typeof window.openZYRAGroup==='function')await window.openZYRAGroup(Number(window.zyraActiveGroupId||0));
+     }catch(e){toast(e.message||'Não foi possível atualizar a capa.');}
+     finally{button.disabled=false;button.textContent='📷 Alterar fotografia de capa';input.value='';}
+   };
+   box.append(button,hint,input);panel.insertBefore(box,panel.children[2]||null);
+ }
+ if(typeof originalOpen==='function')window.openZYRAGroup=async function(id){window.zyraActiveGroupId=Number(id);return originalOpen.apply(this,arguments)};
+ const observer=new MutationObserver(()=>{const panel=document.querySelector('.zyra-group-admin');if(panel)addCoverEditor(panel)});
+ observer.observe(document.body,{childList:true,subtree:true});
+})();
+</script></body></html>''', 1)
+HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.43</title>', HTML, count=1)
+
+
+if __name__ == "__main__":
+    init_db()
+    print("\nZYRA V5.23.43 iniciada!")
+    print("Base de dados:", DB_PATH)
+    print(f"Servidor pronto em {HOST}:{PORT}")
+    print("Recuperação de palavra-passe: configura SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, SMTP_FROM e ZYRA_PUBLIC_URL no Railway.")
+    print("NOTA: configura HTTPS e um Volume persistente no Railway antes de abrir ao público.")
+    try:
+        ThreadingHTTPServer((HOST, PORT), ZYRAHandler).serve_forever()
+    except KeyboardInterrupt:
+        print("\\nServidor ZYRA encerrado.")
+
