@@ -5742,93 +5742,54 @@ else:
 HTML = re.sub(r"<title>.*?</title>", "<title>ZYRA — V5.23.49</title>", HTML, count=1, flags=re.I)
 
 
-# ZYRA V5.23.50 — opção Criar Página e botão Página no perfil público.
-# Mantém o registo de contas e a recuperação SMS V5.23.49 intactos.
-_ZYRA_PAGES_PROFILE_UI_V52350 = r"""
-<script id="zyra-pages-profile-ui-v52350">
+# ZYRA V5.23.51 — Criar Página nas Definições; perfil público preservado.
+# Não altera o botão Seguir nem o botão Mensagem do perfil público.
+_ZYRA_SETTINGS_CREATE_PAGE_V52351 = r"""
+<script id="zyra-settings-create-page-v52351">
 (function(){
-  if (window.__zyraPagesProfileUI52350) return;
-  window.__zyraPagesProfileUI52350 = true;
+  if (window.__zyraSettingsCreatePage52351) return;
+  window.__zyraSettingsCreatePage52351 = true;
 
-  function addCreatePageChoice(){
-    const modal = document.getElementById('createChoiceModal');
-    const grid = modal && modal.querySelector('.create-choice-grid');
-    if (!grid) return;
-    grid.querySelectorAll('b').forEach(label => {
-      if (/^criar perfil$/i.test((label.textContent || '').trim())) {
-        label.textContent = 'Criar Página';
-      }
-    });
-    if (grid.querySelector('.zyra-create-page-choice')) return;
+  function addCreatePageToSettings(){
+    const settings = document.getElementById('settings');
+    const grid = settings && settings.querySelector('.account-tools-grid');
+    if (!grid || grid.querySelector('.zyra-create-page-setting')) return;
+
     const button = document.createElement('button');
     button.type = 'button';
-    button.className = 'create-choice zyra-create-page-choice';
-    button.innerHTML = '<span class="create-choice-icon" aria-hidden="true">▣</span><b>Criar Página</b><small>Cria uma Página para a tua marca ou comunidade</small>';
+    button.className = 'account-tool zyra-create-page-setting';
+    button.innerHTML = '<span class="tool-icon" aria-hidden="true">▣</span><b>Criar Página</b><small>Cria uma Página para a tua marca, projeto ou comunidade</small>';
     button.addEventListener('click', function(){
-      if (typeof window.closeModal === 'function') window.closeModal('createChoiceModal');
       if (typeof window.go === 'function') window.go('pages');
       window.setTimeout(function(){
-        if (typeof window.createZYRAPage530 === 'function') window.createZYRAPage530();
-      }, 120);
+        if (typeof window.createZYRAPage530 === 'function') {
+          window.createZYRAPage530();
+        } else if (typeof window.toast === 'function') {
+          window.toast('A área de Páginas ainda não está disponível.');
+        }
+      }, 180);
     });
     grid.appendChild(button);
   }
 
-  function normalizePublicActions(){
-    const box = document.getElementById('publicActions');
-    if (!box) return;
-    const target = Number(window.zyraViewedProfileId || window.zyraLastViewedProfileId || 0);
-    const own = (typeof currentUser !== 'undefined') ? Number(currentUser?.id || 0) : Number(window.currentUser?.id || 0);
-    if (!target || target === own) return;
-
-    Array.from(box.querySelectorAll('button')).forEach(button => {
-      const label = (button.textContent || '').trim();
-      if (/seguir|a seguir|pedido enviado/i.test(label)) button.remove();
-    });
-
-    if (box.querySelector('.zyra-open-pages-btn')) return;
-    const pageButton = document.createElement('button');
-    pageButton.type = 'button';
-    pageButton.className = 'miniAction zyra-open-pages-btn';
-    pageButton.textContent = '＋ Página';
-    pageButton.addEventListener('click', function(){
-      if (typeof window.go === 'function') window.go('pages');
-      if (typeof window.loadZYRAPages530 === 'function') window.loadZYRAPages530();
-    });
-    box.appendChild(pageButton);
-  }
-
-  const previousView = window.viewUserProfile;
-  if (typeof previousView === 'function') {
-    window.viewUserProfile = async function(){
-      const result = await previousView.apply(this, arguments);
-      normalizePublicActions();
-      return result;
-    };
-  }
-
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', addCreatePageChoice);
+    document.addEventListener('DOMContentLoaded', addCreatePageToSettings, {once:true});
   } else {
-    addCreatePageChoice();
+    addCreatePageToSettings();
   }
-  const observer = new MutationObserver(function(){
-    addCreatePageChoice();
-    if (document.getElementById('publicProfile')?.classList.contains('active')) normalizePublicActions();
-  });
-  observer.observe(document.documentElement, {childList:true, subtree:true});
+  const observer = new MutationObserver(addCreatePageToSettings);
+  observer.observe(document.body, {childList:true, subtree:true});
 })();
 </script>
 """
 if "</body></html>" not in HTML:
     raise RuntimeError("Não foi encontrado o fim do HTML da ZYRA.")
-HTML = HTML.replace("</body></html>", _ZYRA_PAGES_PROFILE_UI_V52350 + "</body></html>", 1)
-HTML = re.sub(r"<title>.*?</title>", "<title>ZYRA — V5.23.50</title>", HTML, count=1, flags=re.I)
-
+HTML = HTML.replace("</body></html>", _ZYRA_SETTINGS_CREATE_PAGE_V52351 + "</body></html>", 1)
+HTML = re.sub(r"<title>.*?</title>", "<title>ZYRA — V5.23.51</title>", HTML, count=1, flags=re.I)
 
 if __name__ == "__main__":
     init_db()
-    print("\nZYRA V5.23.50 iniciada!")
+    print("\nZYRA V5.23.51 iniciada!")
     print("Base de dados:", DB_PATH)
     print(f"Servidor pronto em {HOST}:{PORT}")
     print("Recuperação de palavra-passe: configura SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, SMTP_FROM e ZYRA_PUBLIC_URL no Railway.")
