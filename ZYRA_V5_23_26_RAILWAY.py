@@ -5510,52 +5510,47 @@ HTML = re.sub(r'(<script\b[^>]*>)(.*?)(</script>)', _zyra_normalize_legacy_scrip
 
 # V5.23.47 — corrige o toque no botão Mensagem dos perfis públicos.
 # Reassocia o evento ao botão depois de cada renderização do perfil e abre o chat existente.
-HTML = HTML.replace("</body></html>", r"""
-<script id="zyra-profile-message-click-fix-v52347">
+
+# V5.23.48 — liga o botão Mensagem do perfil ao chat real, após o último render.
+HTML = HTML.replace('</body></html>', r"""<script id="zyra-profile-message-click-v52348">
 (function(){
-  let lastProfileTarget=0;
-  function bindProfileMessageButton(){
+  if(window.__zyraProfileMessageClick52348)return;
+  window.__zyraProfileMessageClick52348=true;
+  function bindMessageButton(target){
     const actions=document.getElementById('publicActions');
-    if(!actions)return;
-    const old=actions.querySelector('.zyra-reference-message-btn,button[aria-label*="Mensagem"],button[onclick*="openChat"]');
-    if(!old||old.dataset.zyraMessageBound==='1')return;
-    const btn=old.cloneNode(true);
-    btn.dataset.zyraMessageBound='1';
-    old.replaceWith(btn);
-    btn.addEventListener('click',async function(ev){
+    const id=Number(target||window.zyraViewedProfileId||window.zyraLastViewedProfileId||window.zyraLastViewedProfile?.id||0);
+    if(!actions||!Number.isSafeInteger(id)||id<=0)return;
+    const old=[...actions.querySelectorAll('button')].find(b=>/mensagem|sms/i.test((b.innerText||b.textContent||'').trim()));
+    if(!old||old.dataset.zyraMessageBound==='52348')return;
+    const button=old.cloneNode(true);
+    button.type='button';button.disabled=false;button.removeAttribute('disabled');
+    button.dataset.zyraMessageBound='52348';
+    button.onclick=async function(ev){
       ev.preventDefault();ev.stopPropagation();
-      const target=Number(lastProfileTarget||window.zyraLastViewedProfileId||0);
       const own=Number(window.currentUser?.id||0);
-      if(!Number.isSafeInteger(target)||target<=0||target===own){
-        if(typeof window.toast==='function')window.toast('Não foi possível identificar este perfil.');
-        return;
-      }
-      if(typeof window.openChat!=='function'){
-        if(typeof window.toast==='function')window.toast('A área de SMS não está disponível. Atualiza a página e tenta novamente.');
-        return;
-      }
-      btn.disabled=true;
-      try{await window.openChat(target,document.getElementById('publicName')?.textContent||'Conversa');}
-      catch(err){if(typeof window.toast==='function')window.toast(err?.message||'Não foi possível abrir esta conversa.');}
-      finally{btn.disabled=false;}
-    });
+      if(id===own){if(typeof window.toast==='function')window.toast('Este é o teu próprio perfil.');return;}
+      if(typeof window.openChat!=='function'){if(typeof window.toast==='function')window.toast('A função de mensagens não está disponível.');return;}
+      button.disabled=true;
+      try{await window.openChat(id,document.getElementById('publicName')?.textContent||'Conversa');}
+      catch(error){if(typeof window.toast==='function')window.toast(error?.message||'Não foi possível abrir a conversa.');}
+      finally{button.disabled=false;}
+    };
+    old.replaceWith(button);
   }
-  const previousView=window.viewUserProfile;
-  if(typeof previousView==='function'){
+  const previous=window.viewUserProfile;
+  if(typeof previous==='function'){
     window.viewUserProfile=async function(id){
-      lastProfileTarget=Number(id||0);
-      const result=await previousView.apply(this,arguments);
-      bindProfileMessageButton();
+      const target=Number(id||0);window.zyraViewedProfileId=target;
+      const result=await previous.apply(this,arguments);
+      bindMessageButton(target);
       return result;
     };
   }
   const actions=document.getElementById('publicActions');
-  if(actions)new MutationObserver(bindProfileMessageButton).observe(actions,{childList:true,subtree:true});
-  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',bindProfileMessageButton,{once:true});
-  else bindProfileMessageButton();
+  if(actions)new MutationObserver(()=>bindMessageButton()).observe(actions,{childList:true,subtree:true});
 })();
-</script>
-</body></html>""", 1)
+</script>""" + '</body></html>', 1)
+HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.48</title>', HTML, count=1)
 
 if __name__ == "__main__":
     init_db()
