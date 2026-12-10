@@ -5417,7 +5417,60 @@ body.zyra-group-fullscreen .zyra-group-post p{white-space:pre-wrap!important;ove
 #messages.chat-open #chatThread .sendMessage button.primary{display:grid!important;place-items:center!important;flex:0 0 46px!important;width:46px!important;min-width:46px!important;height:46px!important;border-radius:50%!important;opacity:1!important}
 #messages.chat-open #chatThread .sendMessage button.primary:disabled{opacity:.55!important;cursor:wait!important}
 </style>
-\n</body></html>''', 1)
+<script id="zyra-v52344-sms-send-fix">
+(function(){
+  if(window.__zyraSmsSendFix52344)return;
+  window.__zyraSmsSendFix52344=true;
+  let sending=false;
+  window.sendDirectMessage=async function(ev){
+    if(ev){ev.preventDefault?.();ev.stopPropagation?.();}
+    const input=document.getElementById('messageInput');
+    const fileInput=document.getElementById('messageImage');
+    const button=document.querySelector('#chatThread .sendMessage button.primary');
+    const target=Number(window.activeChatId||0);
+    if(sending)return;
+    if(!target||!input){if(typeof toast==='function')toast('Abre primeiro uma conversa.');return;}
+    const body=String(input.value||'').trim();
+    const file=fileInput?.files?.[0]||null;
+    if(!body&&!file){input.focus();return;}
+    sending=true;
+    input.disabled=true;
+    if(button){button.disabled=true;button.dataset.oldText=button.textContent;button.textContent='…';}
+    try{
+      let image='';
+      if(file){
+        if(!file.type.startsWith('image/'))throw new Error('Escolhe uma fotografia válida.');
+        image=await fileData(file);
+      }
+      const result=await socialRequest('/api/social/messages','POST',{user_id:target,text:body,image});
+      if(result&&result.ok===false)throw new Error(result.error||'Não foi possível enviar a mensagem.');
+      if(Number(window.activeChatId)===target){
+        input.value='';
+        if(fileInput)fileInput.value='';
+        const preview=document.getElementById('messageImagePreview');
+        if(preview)preview.textContent='';
+      }
+      if(typeof toast==='function')toast('Mensagem enviada.');
+      /* A confirmação do envio não depende do refresh da conversa/lista. */
+      try{if(typeof window.refreshMessages==='function'&&Number(window.activeChatId)===target)await window.refreshMessages(true);}catch(refreshError){console.warn('SMS enviado; atualização da conversa pendente:',refreshError);}
+      try{if(typeof window.loadChats==='function')await window.loadChats();}catch(listError){console.warn('SMS enviado; atualização da lista pendente:',listError);}
+      try{if(typeof window.refreshMessageBadge==='function')await window.refreshMessageBadge();}catch(badgeError){console.warn('Contador SMS:',badgeError);}
+    }catch(error){
+      console.error('Falha ao enviar SMS:',error);
+      if(typeof toast==='function')toast(error?.message||'Não foi possível enviar a mensagem. Tenta novamente.');
+    }finally{
+      sending=false;
+      input.disabled=false;
+      if(button){button.disabled=false;button.textContent=button.dataset.oldText||'➤';delete button.dataset.oldText;}
+      if(Number(window.activeChatId)===target)input.focus({preventScroll:true});
+    }
+  };
+  const sendButton=document.querySelector('#chatThread .sendMessage button.primary');
+  if(sendButton){sendButton.type='button';sendButton.onclick=window.sendDirectMessage;}
+  const composer=document.getElementById('messageInput');
+  if(composer){composer.addEventListener('keydown',function(event){if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();window.sendDirectMessage(event);}});}
+})();
+</script>\n</body></html>''', 1)
 HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.44</title>', HTML, count=1)
 
 
@@ -5441,18 +5494,26 @@ body.zyra-group-fullscreen .zyra-group-composer #groupPublishPhoto{flex:0 0 auto
   if(window.__zyra52345FinalFixes)return;
   window.__zyra52345FinalFixes=true;
   const $=id=>document.getElementById(id);
+  let smsSending=false;
+  function activeTarget(){
+    let id=Number(window.activeChatId||0);
+    if(!id){try{id=Number(activeChatId||0)}catch(_){}}
+    return Number.isSafeInteger(id)&&id>0?id:0;
+  }
   function cleanGroupComposer(){
     const root=$('zyraGroupTabContent');
     const composer=root?.querySelector('.zyra-group-composer');
     if(!composer)return;
+    /* A versão antiga criava um botão Publicar e a versão da câmara criava outro. */
     composer.querySelectorAll('button[onclick^="publishGroupPost"]').forEach(b=>b.remove());
     const photoButton=$('groupPublishPhoto');
     if(photoButton){
       photoButton.type='button';
       photoButton.textContent='Publicar';
+      /* Mantém o onclick original, que está ligado à função publishWithPhoto no seu escopo. */
     }
     const cameraRow=composer.querySelector('.zyra-group-camera-row');
-    if(cameraRow)cameraRow.style.display='flex';
+    if(cameraRow){cameraRow.style.display='flex';}
   }
   const oldOpen=window.openZYRAGroup;
   if(typeof oldOpen==='function')window.openZYRAGroup=async function(){
@@ -5463,6 +5524,59 @@ body.zyra-group-fullscreen .zyra-group-composer #groupPublishPhoto{flex:0 0 auto
   };
   const mo=new MutationObserver(()=>{if(document.body.classList.contains('zyra-group-fullscreen'))cleanGroupComposer()});
   mo.observe(document.body,{subtree:true,childList:true});
+
+  window.sendDirectMessage=async function(ev){
+    if(ev){ev.preventDefault?.();ev.stopPropagation?.();}
+    if(smsSending)return;
+    const target=activeTarget();
+    const input=$('messageInput');
+    const fileInput=$('messageImage');
+    const button=document.querySelector('#chatThread .sendMessage button.primary');
+    if(!target||!input){if(typeof toast==='function')toast('Abre primeiro uma conversa.');return;}
+    const body=String(input.value||'').trim();
+    const file=fileInput?.files?.[0]||null;
+    if(!body&&!file){input.focus();return;}
+    smsSending=true;
+    if(button){button.disabled=true;button.dataset.zyraSending='1';}
+    try{
+      let image='';
+      if(file){
+        if(!file.type.startsWith('image/'))throw new Error('Escolhe uma fotografia válida.');
+        if(file.size>6*1024*1024)throw new Error('A fotografia deve ter no máximo 6 MB.');
+        image=await fileData(file);
+      }
+      const result=await socialRequest('/api/social/messages','POST',{user_id:target,text:body,image});
+      if(!result||result.ok===false)throw new Error(result?.error||'O servidor não confirmou o envio.');
+      if(activeTarget()===target){
+        input.value='';
+        if(fileInput)fileInput.value='';
+        const preview=$('messageImagePreview');if(preview)preview.textContent='';
+      }
+      if(typeof toast==='function')toast('Mensagem enviada.');
+      try{if(typeof window.refreshMessages==='function'&&activeTarget()===target)await window.refreshMessages(true);}catch(e){console.warn('Atualização SMS após envio:',e)}
+      try{if(typeof window.loadChats==='function')await window.loadChats();}catch(e){console.warn('Atualização da lista SMS:',e)}
+      try{if(typeof window.refreshMessageBadge==='function')await window.refreshMessageBadge();}catch(e){console.warn('Atualização do contador SMS:',e)}
+    }catch(error){
+      console.error('ZYRA SMS envio falhou:',error);
+      if(typeof toast==='function')toast(error?.message||'Não foi possível enviar a mensagem.');
+    }finally{
+      smsSending=false;
+      if(button){button.disabled=false;delete button.dataset.zyraSending;}
+      if(input&&!input.disabled&&activeTarget()===target)input.focus({preventScroll:true});
+    }
+  };
+  /* Captura o toque antes de handlers antigos ou inline que possam anular o envio. */
+  document.addEventListener('click',function(ev){
+    const button=ev.target.closest('#chatThread .sendMessage button.primary');
+    if(!button)return;
+    ev.preventDefault();ev.stopPropagation();ev.stopImmediatePropagation();
+    window.sendDirectMessage(ev);
+  },true);
+  document.addEventListener('keydown',function(ev){
+    if(ev.target?.id==='messageInput'&&ev.key==='Enter'&&!ev.shiftKey){
+      ev.preventDefault();window.sendDirectMessage(ev);
+    }
+  },true);
   document.addEventListener('DOMContentLoaded',cleanGroupComposer);
   cleanGroupComposer();
 })();
@@ -5508,49 +5622,125 @@ def _zyra_normalize_legacy_script(match):
     return attrs + body + closing
 HTML = re.sub(r'(<script\b[^>]*>)(.*?)(</script>)', _zyra_normalize_legacy_script, HTML, flags=re.S | re.I)
 
-# V5.23.47 — corrige o toque no botão Mensagem dos perfis públicos.
-# Reassocia o evento ao botão depois de cada renderização do perfil e abre o chat existente.
-
-# V5.23.48 — liga o botão Mensagem do perfil ao chat real, após o último render.
+# V5.23.48 — ligação definitiva do botão Mensagem do perfil público ao chat.
 HTML = HTML.replace('</body></html>', r"""<script id="zyra-profile-message-click-v52348">
 (function(){
   if(window.__zyraProfileMessageClick52348)return;
   window.__zyraProfileMessageClick52348=true;
+  const getTarget=()=>Number(window.zyraViewedProfileId||window.zyraLastViewedProfileId||window.zyraLastViewedProfile?.id||0);
   function bindMessageButton(target){
     const actions=document.getElementById('publicActions');
-    const id=Number(target||window.zyraViewedProfileId||window.zyraLastViewedProfileId||window.zyraLastViewedProfile?.id||0);
-    if(!actions||!Number.isSafeInteger(id)||id<=0)return;
+    if(!actions||!target)return;
     const old=[...actions.querySelectorAll('button')].find(b=>/mensagem|sms/i.test((b.innerText||b.textContent||'').trim()));
-    if(!old||old.dataset.zyraMessageBound==='52348')return;
+    if(!old)return;
     const button=old.cloneNode(true);
-    button.type='button';button.disabled=false;button.removeAttribute('disabled');
-    button.dataset.zyraMessageBound='52348';
+    button.type='button';
+    button.disabled=false;
+    button.removeAttribute('disabled');
     button.onclick=async function(ev){
       ev.preventDefault();ev.stopPropagation();
-      const own=Number(window.currentUser?.id||0);
-      if(id===own){if(typeof window.toast==='function')window.toast('Este é o teu próprio perfil.');return;}
+      const id=Number(target);
+      if(!Number.isSafeInteger(id)||id<=0){if(typeof window.toast==='function')window.toast('Não foi possível identificar este perfil.');return;}
       if(typeof window.openChat!=='function'){if(typeof window.toast==='function')window.toast('A função de mensagens não está disponível.');return;}
-      button.disabled=true;
       try{await window.openChat(id,document.getElementById('publicName')?.textContent||'Conversa');}
       catch(error){if(typeof window.toast==='function')window.toast(error?.message||'Não foi possível abrir a conversa.');}
-      finally{button.disabled=false;}
     };
     old.replaceWith(button);
   }
   const previous=window.viewUserProfile;
   if(typeof previous==='function'){
     window.viewUserProfile=async function(id){
-      const target=Number(id||0);window.zyraViewedProfileId=target;
+      const target=Number(id||0);
+      window.zyraViewedProfileId=target;
       const result=await previous.apply(this,arguments);
-      bindMessageButton(target);
+      bindMessageButton(target||getTarget());
       return result;
     };
   }
-  const actions=document.getElementById('publicActions');
-  if(actions)new MutationObserver(()=>bindMessageButton()).observe(actions,{childList:true,subtree:true});
+  document.addEventListener('click',function(ev){
+    const button=ev.target?.closest?.('#publicActions button');
+    if(!button||!/mensagem|sms/i.test((button.innerText||button.textContent||'').trim()))return;
+    if(button.dataset.zyraMessageBound==='52348')return;
+    const target=getTarget();
+    if(!target)return;
+    button.dataset.zyraMessageBound='52348';
+    button.onclick=async function(e){
+      e.preventDefault();e.stopPropagation();
+      if(typeof window.openChat==='function')await window.openChat(target,document.getElementById('publicName')?.textContent||'Conversa');
+      else if(typeof window.toast==='function')window.toast('A função de mensagens não está disponível.');
+    };
+  },true);
 })();
 </script>""" + '</body></html>', 1)
 HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.48</title>', HTML, count=1)
+
+
+# ZYRA V5.23.49 — recuperação do clique Mensagem no perfil público.
+# Reutiliza a função de conversa existente; delegação mantém o clique após recriações do DOM.
+_ZYRA_PROFILE_MESSAGE_CLICK_FIX = r"""
+<script id="zyra-profile-message-click-fix-v52349">
+(function(){
+  if (window.__zyraProfileMessageClickFix52349) return;
+  window.__zyraProfileMessageClickFix52349 = true;
+
+  function getTarget(){
+    const candidates = [
+      window.zyraViewedProfileId,
+      window.zyraLastViewedProfileId,
+      window.zyraLastViewedProfile && window.zyraLastViewedProfile.id
+    ];
+    for (const value of candidates) {
+      const id = Number(value || 0);
+      if (Number.isSafeInteger(id) && id > 0) return id;
+    }
+    return 0;
+  }
+
+  document.addEventListener("click", async function(event){
+    const button = event.target && event.target.closest
+      ? event.target.closest("#publicActions button")
+      : null;
+    if (!button) return;
+
+    const label = (button.textContent || "").trim();
+    const isMessageButton =
+      button.classList.contains("zyra-reference-message-btn") ||
+      button.classList.contains("zyra-profile-sms") ||
+      /^(✉\\s*)?mensagem$/i.test(label) ||
+      /enviar\\s+sms/i.test(label);
+
+    if (!isMessageButton) return;
+
+    event.preventDefault();
+    event.stopPropagation();
+    if (typeof event.stopImmediatePropagation === "function") event.stopImmediatePropagation();
+
+    const target = getTarget();
+    if (!target) {
+      if (typeof window.toast === "function") window.toast("Não foi possível identificar este perfil. Fecha e abre o perfil novamente.");
+      return;
+    }
+    if (typeof window.openChat !== "function") {
+      if (typeof window.toast === "function") window.toast("A função de mensagens não está disponível.");
+      return;
+    }
+
+    const name = (document.getElementById("publicName")?.textContent || "Conversa").trim();
+    try {
+      await window.openChat(target, name);
+    } catch (error) {
+      if (typeof window.toast === "function") window.toast(error?.message || "Não foi possível abrir esta conversa.");
+    }
+  }, true);
+})();
+</script>
+"""
+if "</body></html>" in HTML:
+    HTML = HTML.replace("</body></html>", _ZYRA_PROFILE_MESSAGE_CLICK_FIX + "</body></html>", 1)
+else:
+    raise RuntimeError("Não foi encontrado o fecho do HTML para aplicar a correção.")
+HTML = re.sub(r"<title>.*?</title>", "<title>ZYRA — V5.23.49</title>", HTML, count=1, flags=re.I)
+
 
 if __name__ == "__main__":
     init_db()
