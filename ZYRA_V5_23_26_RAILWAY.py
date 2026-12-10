@@ -5508,6 +5508,55 @@ def _zyra_normalize_legacy_script(match):
     return attrs + body + closing
 HTML = re.sub(r'(<script\b[^>]*>)(.*?)(</script>)', _zyra_normalize_legacy_script, HTML, flags=re.S | re.I)
 
+# V5.23.47 — corrige o toque no botão Mensagem dos perfis públicos.
+# Reassocia o evento ao botão depois de cada renderização do perfil e abre o chat existente.
+HTML = HTML.replace("</body></html>", r"""
+<script id="zyra-profile-message-click-fix-v52347">
+(function(){
+  let lastProfileTarget=0;
+  function bindProfileMessageButton(){
+    const actions=document.getElementById('publicActions');
+    if(!actions)return;
+    const old=actions.querySelector('.zyra-reference-message-btn,button[aria-label*="Mensagem"],button[onclick*="openChat"]');
+    if(!old||old.dataset.zyraMessageBound==='1')return;
+    const btn=old.cloneNode(true);
+    btn.dataset.zyraMessageBound='1';
+    old.replaceWith(btn);
+    btn.addEventListener('click',async function(ev){
+      ev.preventDefault();ev.stopPropagation();
+      const target=Number(lastProfileTarget||window.zyraLastViewedProfileId||0);
+      const own=Number(window.currentUser?.id||0);
+      if(!Number.isSafeInteger(target)||target<=0||target===own){
+        if(typeof window.toast==='function')window.toast('Não foi possível identificar este perfil.');
+        return;
+      }
+      if(typeof window.openChat!=='function'){
+        if(typeof window.toast==='function')window.toast('A área de SMS não está disponível. Atualiza a página e tenta novamente.');
+        return;
+      }
+      btn.disabled=true;
+      try{await window.openChat(target,document.getElementById('publicName')?.textContent||'Conversa');}
+      catch(err){if(typeof window.toast==='function')window.toast(err?.message||'Não foi possível abrir esta conversa.');}
+      finally{btn.disabled=false;}
+    });
+  }
+  const previousView=window.viewUserProfile;
+  if(typeof previousView==='function'){
+    window.viewUserProfile=async function(id){
+      lastProfileTarget=Number(id||0);
+      const result=await previousView.apply(this,arguments);
+      bindProfileMessageButton();
+      return result;
+    };
+  }
+  const actions=document.getElementById('publicActions');
+  if(actions)new MutationObserver(bindProfileMessageButton).observe(actions,{childList:true,subtree:true});
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',bindProfileMessageButton,{once:true});
+  else bindProfileMessageButton();
+})();
+</script>
+</body></html>""", 1)
+
 if __name__ == "__main__":
     init_db()
     print("\nZYRA V5.23.46 iniciada!")
