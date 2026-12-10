@@ -5500,9 +5500,120 @@ body.zyra-group-fullscreen .zyra-group-post p{white-space:pre-wrap!important;ove
 HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.44</title>', HTML, count=1)
 
 
+# ZYRA V5.23.45 — correção definitiva dos handlers de SMS e compositor de grupos.
+# Mantém endpoints, permissões e esquema SQLite existentes.
+HTML = HTML.replace('</body></html>', r"""
+<style id="zyra-v52345-final-fixes">
+/* Compositor de comunidade: uma única linha de ações, sem botão Publicar duplicado. */
+body.zyra-group-fullscreen .zyra-group-composer{display:block!important}
+body.zyra-group-fullscreen .zyra-group-composer>button[onclick^="publishGroupPost"]{display:none!important}
+body.zyra-group-fullscreen .zyra-group-camera-row{display:flex!important;align-items:center!important;gap:10px!important}
+body.zyra-group-fullscreen .zyra-group-composer textarea{display:block!important;width:100%!important;min-height:86px!important}
+body.zyra-group-fullscreen .zyra-group-composer #groupPublishPhoto{flex:0 0 auto!important}
+/* SMS: garante que o toque chega ao botão e que o compositor fica acima de sobreposições. */
+#messages.chat-open #chatThread .sendMessage{position:relative!important;z-index:100!important;pointer-events:auto!important}
+#messages.chat-open #chatThread .sendMessage>*{pointer-events:auto!important}
+#messages.chat-open #chatThread .sendMessage button.primary{position:relative!important;z-index:101!important;pointer-events:auto!important;touch-action:manipulation!important}
+</style>
+<script id="zyra-v52345-final-fixes-js">
+(function(){
+  if(window.__zyra52345FinalFixes)return;
+  window.__zyra52345FinalFixes=true;
+  const $=id=>document.getElementById(id);
+  let smsSending=false;
+  function activeTarget(){
+    let id=Number(window.activeChatId||0);
+    if(!id){try{id=Number(activeChatId||0)}catch(_){}}
+    return Number.isSafeInteger(id)&&id>0?id:0;
+  }
+  function cleanGroupComposer(){
+    const root=$('zyraGroupTabContent');
+    const composer=root?.querySelector('.zyra-group-composer');
+    if(!composer)return;
+    /* A versão antiga criava um botão Publicar e a versão da câmara criava outro. */
+    composer.querySelectorAll('button[onclick^="publishGroupPost"]').forEach(b=>b.remove());
+    const photoButton=$('groupPublishPhoto');
+    if(photoButton){
+      photoButton.type='button';
+      photoButton.textContent='Publicar';
+      /* Mantém o onclick original, que está ligado à função publishWithPhoto no seu escopo. */
+    }
+    const cameraRow=composer.querySelector('.zyra-group-camera-row');
+    if(cameraRow){cameraRow.style.display='flex';}
+  }
+  const oldOpen=window.openZYRAGroup;
+  if(typeof oldOpen==='function')window.openZYRAGroup=async function(){
+    const result=await oldOpen.apply(this,arguments);
+    requestAnimationFrame(cleanGroupComposer);
+    setTimeout(cleanGroupComposer,180);
+    return result;
+  };
+  const mo=new MutationObserver(()=>{if(document.body.classList.contains('zyra-group-fullscreen'))cleanGroupComposer()});
+  mo.observe(document.body,{subtree:true,childList:true});
+
+  window.sendDirectMessage=async function(ev){
+    if(ev){ev.preventDefault?.();ev.stopPropagation?.();}
+    if(smsSending)return;
+    const target=activeTarget();
+    const input=$('messageInput');
+    const fileInput=$('messageImage');
+    const button=document.querySelector('#chatThread .sendMessage button.primary');
+    if(!target||!input){if(typeof toast==='function')toast('Abre primeiro uma conversa.');return;}
+    const body=String(input.value||'').trim();
+    const file=fileInput?.files?.[0]||null;
+    if(!body&&!file){input.focus();return;}
+    smsSending=true;
+    if(button){button.disabled=true;button.dataset.zyraSending='1';}
+    try{
+      let image='';
+      if(file){
+        if(!file.type.startsWith('image/'))throw new Error('Escolhe uma fotografia válida.');
+        if(file.size>6*1024*1024)throw new Error('A fotografia deve ter no máximo 6 MB.');
+        image=await fileData(file);
+      }
+      const result=await socialRequest('/api/social/messages','POST',{user_id:target,text:body,image});
+      if(!result||result.ok===false)throw new Error(result?.error||'O servidor não confirmou o envio.');
+      if(activeTarget()===target){
+        input.value='';
+        if(fileInput)fileInput.value='';
+        const preview=$('messageImagePreview');if(preview)preview.textContent='';
+      }
+      if(typeof toast==='function')toast('Mensagem enviada.');
+      try{if(typeof window.refreshMessages==='function'&&activeTarget()===target)await window.refreshMessages(true);}catch(e){console.warn('Atualização SMS após envio:',e)}
+      try{if(typeof window.loadChats==='function')await window.loadChats();}catch(e){console.warn('Atualização da lista SMS:',e)}
+      try{if(typeof window.refreshMessageBadge==='function')await window.refreshMessageBadge();}catch(e){console.warn('Atualização do contador SMS:',e)}
+    }catch(error){
+      console.error('ZYRA SMS envio falhou:',error);
+      if(typeof toast==='function')toast(error?.message||'Não foi possível enviar a mensagem.');
+    }finally{
+      smsSending=false;
+      if(button){button.disabled=false;delete button.dataset.zyraSending;}
+      if(input&&!input.disabled&&activeTarget()===target)input.focus({preventScroll:true});
+    }
+  };
+  /* Captura o toque antes de handlers antigos ou inline que possam anular o envio. */
+  document.addEventListener('click',function(ev){
+    const button=ev.target.closest('#chatThread .sendMessage button.primary');
+    if(!button)return;
+    ev.preventDefault();ev.stopPropagation();ev.stopImmediatePropagation();
+    window.sendDirectMessage(ev);
+  },true);
+  document.addEventListener('keydown',function(ev){
+    if(ev.target?.id==='messageInput'&&ev.key==='Enter'&&!ev.shiftKey){
+      ev.preventDefault();window.sendDirectMessage(ev);
+    }
+  },true);
+  document.addEventListener('DOMContentLoaded',cleanGroupComposer);
+  cleanGroupComposer();
+})();
+</script>
+</body></html>""", 1)
+HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.45</title>', HTML, count=1)
+
+
 if __name__ == "__main__":
     init_db()
-    print("\nZYRA V5.23.43 iniciada!")
+    print("\nZYRA V5.23.45 iniciada!")
     print("Base de dados:", DB_PATH)
     print(f"Servidor pronto em {HOST}:{PORT}")
     print("Recuperação de palavra-passe: configura SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, SMTP_FROM e ZYRA_PUBLIC_URL no Railway.")
