@@ -5983,6 +5983,21 @@ body.zyra-light .zyra-page-info-item b{color:#765c88}
 body.zyra-light .zyra-page-profile-tabs{border-color:#e5d9ed}
 body.zyra-light .zyra-page-profile-tabs button{color:#60466e}
 body.zyra-light .zyra-page-profile-tabs button.active{color:#fff}
+/* Correção de composição: o perfil da Página ocupa o ecrã principal, sem a segunda navegação nem botão de voltar. */
+body.zyra-page-open .tabs{display:none!important}
+body.zyra-page-open #pages{padding:0!important}
+body.zyra-page-open #zyraPageDetail530{margin:0!important;padding:0!important}
+body.zyra-page-open .zyra-page-profile{border:0!important;border-radius:0!important;background:transparent!important;margin:0!important}
+.zyra-page-profile-cover{height:clamp(205px,42vw,310px);border-radius:0!important}
+.zyra-page-profile-identity{margin-top:-48px;padding:0 18px;gap:15px}
+.zyra-page-profile-avatar{width:124px;height:124px;flex-basis:124px;border-width:5px}
+.zyra-page-profile-title h2{font-size:clamp(23px,6vw,32px)}
+.zyra-page-profile-actions{padding:14px 18px 10px}
+.zyra-page-bio{font-size:15px;line-height:1.45;margin:4px 18px 14px;color:#f2e9f8;white-space:pre-wrap}
+.zyra-page-profile-tabs{padding:10px 16px 12px;justify-content:flex-start}
+.zyra-page-profile-content{padding:13px 16px}
+.zyra-page-info{margin:0;padding:15px;border-radius:17px}
+@media(max-width:390px){.zyra-page-profile-identity{gap:9px;padding:0 11px;margin-top:-40px}.zyra-page-profile-avatar{width:96px;height:96px;flex-basis:96px;border-width:4px}.zyra-page-profile-title h2{font-size:21px}.zyra-page-profile-actions{grid-template-columns:1.2fr 1fr 43px;gap:6px;padding:12px 10px}.zyra-page-profile-actions button{font-size:12px;padding:10px 5px}.zyra-page-bio{margin-left:12px;margin-right:12px}.zyra-page-profile-content{padding:10px 12px}}
 @media(max-width:390px){.zyra-page-profile-identity{gap:9px;padding:0 11px;margin-top:-36px}.zyra-page-profile-avatar{width:88px;height:88px;flex-basis:88px;border-width:4px}.zyra-page-profile-title h2{font-size:21px}.zyra-page-profile-actions{grid-template-columns:1.2fr 1fr 43px;gap:6px;padding:12px 10px}.zyra-page-profile-actions button{font-size:12px;padding:10px 5px}.zyra-page-info{margin-left:10px;margin-right:10px}.zyra-page-info-grid{gap:9px}.zyra-page-profile-content{padding:10px}}
 </style>
 <script id="zyra-pages-profile-v52353">
@@ -6062,23 +6077,34 @@ body.zyra-light .zyra-page-profile-tabs button.active{color:#fff}
      const p=(r.pages||[]).find(x=>Number(x.id)===Number(id));
      if(!p){toast('Página não encontrada.');return;}
      current=p;
+     document.body.classList.add('zyra-page-open');
      $('zyraPagesDirectory530').hidden=true;
      const d=$('zyraPageDetail530');d.hidden=false;
-     d.innerHTML=`<button class="miniAction" onclick="closeZYRAPageAdvanced52352()">‹ Voltar às Páginas</button>
-      <section class="card zyra-page-profile">
-       <div class="zyra-page-profile-cover" style="${p.cover?`background-image:url('${esc(p.cover)}')`:''}"></div>
-       <div class="zyra-page-profile-identity"><span class="zyra-page-profile-avatar">${pageAvatar(p)}</span>
-        <div class="zyra-page-profile-title"><h2>${esc(p.name)}${p.verified?'<span class="zyra-page-verified">✓</span>':''}</h2>
-         <div class="zyra-page-profile-meta"><span>${p.following?'A seguir':(p.is_admin?'A tua Página':'Página')}</span><span><b>${Number(p.followers||0).toLocaleString('pt-PT')}</b> seguidores</span></div>
+     const coverStyle=p.cover
+       ? `background-image:url('${esc(p.cover)}')`
+       : 'background-image:linear-gradient(110deg,#35104d,#8b20ff,#ed35c7)';
+     d.innerHTML=`
+      <section class="zyra-page-profile">
+       <div class="zyra-page-profile-cover" style="${coverStyle}"></div>
+       <div class="zyra-page-profile-identity">
+        <span class="zyra-page-profile-avatar">${pageAvatar(p)}</span>
+        <div class="zyra-page-profile-title">
+         <h2>${esc(p.name)}${p.verified?'<span class="zyra-page-verified">✓</span>':''}</h2>
+         <div class="zyra-page-profile-meta">
+          <span>${p.following?'A seguir':'Seguir'}</span>
+          <span><b>${Number(p.followers||0).toLocaleString('pt-PT')}</b> seguidores</span>
+         </div>
         </div>
        </div>
        <div class="zyra-page-profile-actions">
-        ${p.is_admin?'<div class="zyra-page-follow" style="display:grid;place-items:center;border-radius:15px;padding:12px 6px;text-align:center;font-weight:700">A tua Página</div>':`<button class="zyra-page-follow" onclick="zyraPageFollow52353(${Number(p.id)},${!p.following})">${p.following?'✓ A seguir':'＋ Seguir Página'}</button>`}
+        ${p.is_admin
+          ? '<button class="zyra-page-follow" onclick="openZYRAPageMenuOwner52353()">Gerir Página</button>'
+          : `<button class="zyra-page-follow" onclick="zyraPageFollow52353(${Number(p.id)},${!p.following})">${p.following?'✓ A seguir':'＋ Seguir Página'}</button>`}
         <button class="zyra-page-share" onclick="zyraPageShare52353(${Number(p.id)})">↗ Partilhar</button>
         <button class="zyra-page-menu" aria-label="Mais opções" onclick="zyraPageToggleMenu52353()">•••</button>
        </div>
        ${pageMenu(p)}
-       ${pageInfo(p)}
+       ${p.description?`<p class="zyra-page-bio">${esc(p.description)}</p>`:''}
        <nav class="zyra-page-profile-tabs" id="zyraPageProfileTabs52353">
         ${['Tudo','Publicações','Fotos','Vídeos','Loops','Sobre'].map((t,i)=>`<button type="button" data-tab="${t}" class="${i===0?'active':''}" onclick="zyraPageProfileTab52353('${t}')">${t}</button>`).join('')}
        </nav>
@@ -6087,6 +6113,16 @@ body.zyra-light .zyra-page-profile-tabs button.active{color:#fff}
      await showTab('Tudo');
      window.scrollTo({top:0,behavior:'smooth'});
    }catch(e){toast(e.message||'Não foi possível abrir a Página.');}
+ };
+ window.openZYRAPageMenuOwner52353=function(){
+   const m=$('zyraPageMenuPanel52353');if(m)m.hidden=false;
+ };
+ window.closeZYRAPageAdvanced52352=function(){
+   document.body.classList.remove('zyra-page-open');
+   $('zyraPageDetail530').hidden=true;
+   $('zyraPagesDirectory530').hidden=false;
+   current=null;
+   loadZYRAPages530();
  };
  const oldLoad=window.loadZYRAPages530;
  window.loadZYRAPages530=async function(){
