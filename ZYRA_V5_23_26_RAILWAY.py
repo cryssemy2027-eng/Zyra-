@@ -5983,9 +5983,13 @@ body.zyra-light .zyra-page-info-item b{color:#765c88}
 body.zyra-light .zyra-page-profile-tabs{border-color:#e5d9ed}
 body.zyra-light .zyra-page-profile-tabs button{color:#60466e}
 body.zyra-light .zyra-page-profile-tabs button.active{color:#fff}
+/* Perfil de Página: sem cabeçalho de diretório; criação continua acessível pelo botão +. */
+#pages .zyra-pages-heading{display:none!important}
 /* Correção de composição: o perfil da Página ocupa o ecrã principal, sem a segunda navegação nem botão de voltar. */
 body.zyra-page-open .tabs{display:none!important}
 body.zyra-page-open #pages{padding:0!important}
+body.zyra-page-open .zyra-pages-heading{display:none!important}
+body.zyra-page-open #zyraPagesDirectory530{display:none!important}
 body.zyra-page-open #zyraPageDetail530{margin:0!important;padding:0!important}
 body.zyra-page-open .zyra-page-profile{border:0!important;border-radius:0!important;background:transparent!important;margin:0!important}
 .zyra-page-profile-cover{height:clamp(205px,42vw,310px);border-radius:0!important}
@@ -6022,15 +6026,14 @@ body.zyra-page-open .zyra-page-profile{border:0!important;border-radius:0!import
  }
  function pageMenu(p){
    return `<div class="zyra-page-menu-panel" id="zyraPageMenuPanel52353" hidden>
-    ${p.is_admin?`<button onclick="editZYRAPage52352()">✎ Editar Página</button><button onclick="openZYRAPageStudio52352()">▥ Studio</button><button onclick="openZYRAPageSettings52352()">⚙ Definições</button>`:''}
+    ${p.is_admin?`<button onclick="editZYRAPage52352()">✎ Editar Página</button><button onclick="openZYRAPageStudio52352()">▥ Studio</button><button onclick="openZYRAPageSettings52352()">⚙ Definições</button><button onclick="document.getElementById('zyraPageAvatarUpload52355').click()">📷 Alterar foto de perfil</button><button onclick="document.getElementById('zyraPageCoverUpload52355').click()">🖼 Alterar capa</button>`:''}
+    <button onclick="zyraPageProfileTab52353('Sobre');zyraPageToggleMenu52353()">ⓘ Sobre / Informações da Página</button>
     <button onclick="copyZYRAPageLink52352(${Number(p.id)})">↗ Copiar ligação da Página</button>
    </div>`;
  }
  function emptyTab(label){
    const messages={
-    'Publicações':'Ainda não existem publicações associadas a esta Página.',
     'Fotos':'Ainda não existem fotografias publicadas por esta Página.',
-    'Vídeos':'Ainda não existem vídeos publicados por esta Página.',
     'Loops':'Esta Página ainda não publicou Loops.',
     'Tudo':'Ainda não há conteúdo publicado nesta Página.'
    };
@@ -6106,13 +6109,29 @@ body.zyra-page-open .zyra-page-profile{border:0!important;border-radius:0!import
        ${pageMenu(p)}
        ${p.description?`<p class="zyra-page-bio">${esc(p.description)}</p>`:''}
        <nav class="zyra-page-profile-tabs" id="zyraPageProfileTabs52353">
-        ${['Tudo','Publicações','Fotos','Vídeos','Loops','Sobre'].map((t,i)=>`<button type="button" data-tab="${t}" class="${i===0?'active':''}" onclick="zyraPageProfileTab52353('${t}')">${t}</button>`).join('')}
+        ${['Tudo','Fotos','Loops'].map((t,i)=>`<button type="button" data-tab="${t}" class="${i===0?'active':''}" onclick="zyraPageProfileTab52353('${t}')">${t}</button>`).join('')}
        </nav>
        <div class="zyra-page-profile-content" id="zyraPageProfileContent52353"></div>
+       ${p.is_admin?'<input id="zyraPageAvatarUpload52355" type="file" accept="image/jpeg,image/png,image/webp" hidden onchange="uploadZYRAPageImage52355(\'avatar\',this)"><input id="zyraPageCoverUpload52355" type="file" accept="image/jpeg,image/png,image/webp" hidden onchange="uploadZYRAPageImage52355(\'cover\',this)">':''}
       </section>`;
      await showTab('Tudo');
      window.scrollTo({top:0,behavior:'smooth'});
    }catch(e){toast(e.message||'Não foi possível abrir a Página.');}
+ };
+ window.uploadZYRAPageImage52355=async function(kind,input){
+   if(!current||!current.is_admin||!input?.files?.[0])return;
+   const file=input.files[0],limit=kind==='avatar'?1024*1024:2*1024*1024;
+   if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>limit){toast('Escolhe JPG, PNG ou WebP. Foto até 1 MB; capa até 2 MB.');input.value='';return;}
+   try{
+     const data=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(new Error('Não foi possível ler a imagem.'));reader.readAsDataURL(file)});
+     const p=current;
+     const payload={page_id:p.id,name:p.name,category:p.category||'',description:p.description||'',avatar:kind==='avatar'?data:(p.avatar||''),cover:kind==='cover'?data:(p.cover||''),privacy:p.privacy||'public',handle:p.handle||'',website:p.website||'',contact:p.contact||'',location:p.location||'',action_label:p.action_label||'',action_url:p.action_url||''};
+     await socialRequest('/api/social/pages/update','POST',payload);
+     toast(kind==='avatar'?'Foto de perfil atualizada.':'Capa atualizada.');
+     await window.openZYRAPageAdvanced52352(p.id);
+     await window.loadZYRAPages530();
+   }catch(e){toast(e.message||'Não foi possível atualizar a imagem.');}
+   finally{input.value='';}
  };
  window.openZYRAPageMenuOwner52353=function(){
    const m=$('zyraPageMenuPanel52353');if(m)m.hidden=false;
@@ -6144,12 +6163,12 @@ body.zyra-page-open .zyra-page-profile{border:0!important;border-radius:0!import
 </script>
 """
 HTML = HTML.replace("</body></html>", _ZYRA_V52353_UI + "</body></html>", 1)
-HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.53</title>', HTML, count=1)
+HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.55</title>', HTML, count=1)
 
 
 if __name__ == "__main__":
     init_db()
-    print("\nZYRA V5.23.52 iniciada!")
+    print("\nZYRA V5.23.55 iniciada!")
     print("Base de dados:", DB_PATH)
     print(f"Servidor pronto em {HOST}:{PORT}")
     print("Recuperação de palavra-passe: configura SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, SMTP_FROM e ZYRA_PUBLIC_URL no Railway.")
