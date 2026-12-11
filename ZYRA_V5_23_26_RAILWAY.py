@@ -5898,6 +5898,219 @@ def init_db():
         for name,definition in (('handle',"TEXT NOT NULL DEFAULT ''"),('website',"TEXT NOT NULL DEFAULT ''"),('contact',"TEXT NOT NULL DEFAULT ''"),('location',"TEXT NOT NULL DEFAULT ''"),('action_label',"TEXT NOT NULL DEFAULT ''"),('action_url',"TEXT NOT NULL DEFAULT ''")):
             if name not in cols: db.execute(f'ALTER TABLE zyra_pages ADD COLUMN {name} {definition}')
 
+
+# ZYRA V5.23.53 — Perfil de Páginas reorganizado conforme à referência.
+# Esta atualização é aditiva: mantém os endpoints, tabelas, autenticação e dados existentes.
+_ZYRA_V52353_GET = ZYRAHandler.do_GET
+def _zyra_v52353_get(self):
+    from urllib.parse import urlparse, parse_qs
+    parsed = urlparse(self.path)
+    if parsed.path == '/api/social/pages/loops':
+        user = self.current_user()
+        if not user:
+            self.send_json(401, {'error': 'Inicia sessão para continuar.'})
+            return
+        try:
+            page_id = int(parse_qs(parsed.query).get('page_id', ['0'])[0])
+        except (TypeError, ValueError):
+            self.send_json(400, {'error': 'Página inválida.'})
+            return
+        with connect_db() as db:
+            page = db.execute(
+                """SELECT p.id,p.privacy,p.owner_id,
+                   EXISTS(SELECT 1 FROM zyra_page_members m
+                          WHERE m.page_id=p.id AND m.user_id=?) is_admin
+                   FROM zyra_pages p WHERE p.id=?""",
+                (user['id'], page_id)
+            ).fetchone()
+            if not page:
+                self.send_json(404, {'error': 'Página não encontrada.'})
+                return
+            if page['privacy'] != 'public' and page['owner_id'] != user['id'] and not page['is_admin']:
+                self.send_json(403, {'error': 'Esta Página é privada.'})
+                return
+            rows = db.execute(
+                """SELECT l.id,l.page_id,l.caption,l.video_data,l.mime_type,l.created_at,
+                          p.name AS page_name,p.avatar AS page_avatar
+                   FROM zyra_page_loops l JOIN zyra_pages p ON p.id=l.page_id
+                   WHERE l.page_id=? ORDER BY l.created_at DESC LIMIT 100""",
+                (page_id,)
+            ).fetchall()
+            self.send_json(200, {'loops': [dict(row) for row in rows]})
+            return
+    return _ZYRA_V52353_GET(self)
+ZYRAHandler.do_GET = _zyra_v52353_get
+
+_ZYRA_V52353_UI = r"""<style id="zyra-pages-profile-v52353">
+.zyra-page-profile{overflow:hidden;padding:0!important}
+.zyra-page-profile-cover{height:clamp(155px,38vw,245px);background:linear-gradient(120deg,#35104d,#8b20ff,#ed35c7);background-size:cover;background-position:center;position:relative}
+.zyra-page-profile-identity{display:flex;align-items:flex-end;gap:13px;padding:0 15px;margin-top:-43px;position:relative;z-index:2}
+.zyra-page-profile-avatar{width:108px;height:108px;flex:0 0 108px;border-radius:50%;overflow:hidden;border:5px solid #180e23;background:linear-gradient(135deg,#801bff,#e52ac5);display:grid;place-items:center;font-size:34px;font-weight:900;box-shadow:0 5px 20px #0008}
+.zyra-page-profile-avatar img{width:100%;height:100%;object-fit:cover;border-radius:50%}
+.zyra-page-profile-title{min-width:0;padding:0 0 8px}
+.zyra-page-profile-title h2{font-size:clamp(22px,6vw,31px);line-height:1.12;margin:0 0 7px;overflow-wrap:anywhere}
+.zyra-page-profile-meta{display:flex;gap:14px;flex-wrap:wrap;color:#d7c1e8;font-size:13px}
+.zyra-page-verified{display:inline-grid;place-items:center;width:21px;height:21px;border-radius:50%;background:#1687f8;color:white;font-size:13px;vertical-align:3px;margin-left:4px}
+.zyra-page-profile-actions{display:grid;grid-template-columns:1.25fr 1fr 48px;gap:8px;padding:14px 14px 16px}
+.zyra-page-profile-actions button{min-width:0;border:1px solid #63327d;border-radius:15px;padding:12px 8px;background:#21132e;color:#fff;font-weight:700}
+.zyra-page-profile-actions .zyra-page-follow{background:linear-gradient(100deg,#801bff,#e52ac5);border:0;font-size:14px}
+.zyra-page-profile-actions .zyra-page-share{font-weight:650}
+.zyra-page-profile-actions .zyra-page-menu{font-size:22px;padding:6px}
+.zyra-page-menu-panel[hidden]{display:none}.zyra-page-menu-panel{margin:0 14px 13px;padding:8px;background:#21132e;border:1px solid #58316e;border-radius:15px;display:grid;gap:5px}
+.zyra-page-menu-panel button{background:transparent;border:0;color:#fff;text-align:left;padding:11px;border-radius:10px}
+.zyra-page-menu-panel button:active{background:#47205e}
+.zyra-page-info{margin:0 14px 14px;padding:14px;background:linear-gradient(145deg,#21132e,#160d20);border:1px solid #4c2b61;border-radius:17px}
+.zyra-page-info h3{font-size:16px;margin:0 0 10px;color:#e9caff}
+.zyra-page-info-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.zyra-page-info-item{min-width:0}
+.zyra-page-info-item b{display:block;color:#c6a6da;font-size:11px;margin-bottom:3px}
+.zyra-page-info-item span,.zyra-page-info-item a{display:block;font-size:13px;overflow-wrap:anywhere;color:#fff}
+.zyra-page-info-item.wide{grid-column:1/-1}
+.zyra-page-profile-tabs{display:flex;gap:5px;overflow-x:auto;padding:10px 12px 12px;border-bottom:1px solid #47235e;scrollbar-width:none}
+.zyra-page-profile-tabs button{flex:0 0 auto;background:transparent;border:1px solid transparent;color:#ddc9eb;border-radius:20px;padding:9px 13px;font-size:13px;font-weight:650;white-space:nowrap}
+.zyra-page-profile-tabs button.active{background:linear-gradient(100deg,#801bff,#e52ac5);color:#fff}
+.zyra-page-profile-content{padding:12px}
+.zyra-page-loop-item{background:#120b1c;border:1px solid #56306e;border-radius:17px;overflow:hidden;margin:0 0 13px}
+.zyra-page-loop-item video{display:block;width:100%;max-height:65vh;background:#050308;object-fit:contain}
+.zyra-page-loop-item p{padding:10px 12px;margin:0;white-space:pre-wrap}
+body.zyra-light .zyra-page-profile-avatar{border-color:#fff}
+body.zyra-light .zyra-page-profile-meta{color:#6c587b}
+body.zyra-light .zyra-page-profile-actions button:not(.zyra-page-follow){background:#fff;color:#352044;border-color:#dfd1e8}
+body.zyra-light .zyra-page-menu-panel,body.zyra-light .zyra-page-info{background:#fff;color:#24152f;border-color:#dfd1e8}
+body.zyra-light .zyra-page-menu-panel button,body.zyra-light .zyra-page-info-item span,body.zyra-light .zyra-page-info-item a{color:#24152f}
+body.zyra-light .zyra-page-info h3{color:#8b20d8}
+body.zyra-light .zyra-page-info-item b{color:#765c88}
+body.zyra-light .zyra-page-profile-tabs{border-color:#e5d9ed}
+body.zyra-light .zyra-page-profile-tabs button{color:#60466e}
+body.zyra-light .zyra-page-profile-tabs button.active{color:#fff}
+@media(max-width:390px){.zyra-page-profile-identity{gap:9px;padding:0 11px;margin-top:-36px}.zyra-page-profile-avatar{width:88px;height:88px;flex-basis:88px;border-width:4px}.zyra-page-profile-title h2{font-size:21px}.zyra-page-profile-actions{grid-template-columns:1.2fr 1fr 43px;gap:6px;padding:12px 10px}.zyra-page-profile-actions button{font-size:12px;padding:10px 5px}.zyra-page-info{margin-left:10px;margin-right:10px}.zyra-page-info-grid{gap:9px}.zyra-page-profile-content{padding:10px}}
+</style>
+<script id="zyra-pages-profile-v52353">
+(function(){
+ if(window.__zyraPagesProfile52353)return;
+ window.__zyraPagesProfile52353=true;
+ const $=id=>document.getElementById(id);
+ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ let current=null,activeTab='Tudo';
+ const pageAvatar=p=>p.avatar?`<img src="${esc(p.avatar)}" alt="Fotografia da Página">`:esc((p.name||'P').slice(0,1).toUpperCase());
+ const safeUrl=u=>{u=String(u||'').trim();return /^https?:\/\//i.test(u)?u:''};
+ function pageInfo(p){
+   const rows=[
+    ['Categoria',p.category||'Não indicada',''],
+    ['Descrição',p.description||'Sem descrição.','wide'],
+    ['Localização',p.location||'Não indicada',''],
+    ['Website',p.website||'Não indicado',''],
+    ['Contacto',p.contact||'Não indicado',''],
+    ['Nome de utilizador',p.handle?'@'+p.handle:'Não indicado','']
+   ];
+   return `<section class="zyra-page-info"><h3>Informações da Página</h3><div class="zyra-page-info-grid">${rows.map(([k,v,w])=>`<div class="zyra-page-info-item ${w}"><b>${k}</b>${k==='Website'&&safeUrl(p.website)?`<a href="${esc(safeUrl(p.website))}" target="_blank" rel="noopener">${esc(p.website)}</a>`:`<span>${esc(v)}</span>`}</div>`).join('')}</div></section>`;
+ }
+ function pageMenu(p){
+   return `<div class="zyra-page-menu-panel" id="zyraPageMenuPanel52353" hidden>
+    ${p.is_admin?`<button onclick="editZYRAPage52352()">✎ Editar Página</button><button onclick="openZYRAPageStudio52352()">▥ Studio</button><button onclick="openZYRAPageSettings52352()">⚙ Definições</button>`:''}
+    <button onclick="copyZYRAPageLink52352(${Number(p.id)})">↗ Copiar ligação da Página</button>
+   </div>`;
+ }
+ function emptyTab(label){
+   const messages={
+    'Publicações':'Ainda não existem publicações associadas a esta Página.',
+    'Fotos':'Ainda não existem fotografias publicadas por esta Página.',
+    'Vídeos':'Ainda não existem vídeos publicados por esta Página.',
+    'Loops':'Esta Página ainda não publicou Loops.',
+    'Tudo':'Ainda não há conteúdo publicado nesta Página.'
+   };
+   return `<div class="empty">${messages[label]||messages.Tudo}</div>`;
+ }
+ async function showTab(tab){
+   activeTab=tab;
+   const content=$('zyraPageProfileContent52353');
+   const tabs=$('zyraPageProfileTabs52353');
+   if(!content||!current)return;
+   tabs.querySelectorAll('button').forEach(b=>b.classList.toggle('active',b.dataset.tab===tab));
+   content.innerHTML='<div class="empty">A carregar…</div>';
+   if(tab==='Sobre'){content.innerHTML=pageInfo(current);return;}
+   if(tab==='Tudo'||tab==='Loops'){
+     try{
+       const r=await socialRequest('/api/social/pages/loops?page_id='+Number(current.id));
+       const loops=r.loops||[];
+       content.innerHTML=loops.length?loops.map(x=>`<article class="zyra-page-loop-item"><video controls playsinline preload="metadata" src="${esc(x.video_data)}"></video>${x.caption?`<p>${esc(x.caption)}</p>`:''}</article>`).join(''):emptyTab(tab);
+       return;
+     }catch(e){content.innerHTML=`<div class="empty">${esc(e.message||'Não foi possível carregar os Loops.')}</div>`;return;}
+   }
+   content.innerHTML=emptyTab(tab);
+ }
+ window.zyraPageProfileTab52353=showTab;
+ window.zyraPageToggleMenu52353=function(){
+   const m=$('zyraPageMenuPanel52353');if(m)m.hidden=!m.hidden;
+ };
+ window.zyraPageFollow52353=async function(id,on){
+   try{await socialRequest('/api/social/pages/'+(on?'follow':'unfollow'),'POST',{page_id:Number(id)});toast(on?'Agora segues esta Página.':'Deixaste de seguir a Página.');await window.openZYRAPageAdvanced52352(id);await window.loadZYRAPages530();}
+   catch(e){toast(e.message||'Não foi possível atualizar o seguimento.');}
+ };
+ window.zyraPageShare52353=async function(id){
+   const url=location.origin+location.pathname+'?page='+Number(id);
+   try{
+     if(navigator.share){await navigator.share({title:current?.name||'Página ZYRA',url});}
+     else if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(url);toast('Ligação da Página copiada.');}
+     else{prompt('Copia a ligação da Página:',url);}
+   }catch(e){if(e?.name!=='AbortError')prompt('Copia a ligação da Página:',url);}
+ };
+ const oldOpen=window.openZYRAPageAdvanced52352;
+ window.openZYRAPageAdvanced52352=async function(id){
+   try{
+     const r=await socialRequest('/api/social/pages');
+     const p=(r.pages||[]).find(x=>Number(x.id)===Number(id));
+     if(!p){toast('Página não encontrada.');return;}
+     current=p;
+     $('zyraPagesDirectory530').hidden=true;
+     const d=$('zyraPageDetail530');d.hidden=false;
+     d.innerHTML=`<button class="miniAction" onclick="closeZYRAPageAdvanced52352()">‹ Voltar às Páginas</button>
+      <section class="card zyra-page-profile">
+       <div class="zyra-page-profile-cover" style="${p.cover?`background-image:url('${esc(p.cover)}')`:''}"></div>
+       <div class="zyra-page-profile-identity"><span class="zyra-page-profile-avatar">${pageAvatar(p)}</span>
+        <div class="zyra-page-profile-title"><h2>${esc(p.name)}${p.verified?'<span class="zyra-page-verified">✓</span>':''}</h2>
+         <div class="zyra-page-profile-meta"><span>${p.following?'A seguir':(p.is_admin?'A tua Página':'Página')}</span><span><b>${Number(p.followers||0).toLocaleString('pt-PT')}</b> seguidores</span></div>
+        </div>
+       </div>
+       <div class="zyra-page-profile-actions">
+        ${p.is_admin?'<div class="zyra-page-follow" style="display:grid;place-items:center;border-radius:15px;padding:12px 6px;text-align:center;font-weight:700">A tua Página</div>':`<button class="zyra-page-follow" onclick="zyraPageFollow52353(${Number(p.id)},${!p.following})">${p.following?'✓ A seguir':'＋ Seguir Página'}</button>`}
+        <button class="zyra-page-share" onclick="zyraPageShare52353(${Number(p.id)})">↗ Partilhar</button>
+        <button class="zyra-page-menu" aria-label="Mais opções" onclick="zyraPageToggleMenu52353()">•••</button>
+       </div>
+       ${pageMenu(p)}
+       ${pageInfo(p)}
+       <nav class="zyra-page-profile-tabs" id="zyraPageProfileTabs52353">
+        ${['Tudo','Publicações','Fotos','Vídeos','Loops','Sobre'].map((t,i)=>`<button type="button" data-tab="${t}" class="${i===0?'active':''}" onclick="zyraPageProfileTab52353('${t}')">${t}</button>`).join('')}
+       </nav>
+       <div class="zyra-page-profile-content" id="zyraPageProfileContent52353"></div>
+      </section>`;
+     await showTab('Tudo');
+     window.scrollTo({top:0,behavior:'smooth'});
+   }catch(e){toast(e.message||'Não foi possível abrir a Página.');}
+ };
+ const oldLoad=window.loadZYRAPages530;
+ window.loadZYRAPages530=async function(){
+   await oldLoad();
+   const box=$('zyraPagesList530');if(!box)return;
+   try{
+    const r=await socialRequest('/api/social/pages');
+    box.innerHTML=(r.pages||[]).map(p=>`<div class="zyra-page-result"><span class="zyra-page-avatar">${pageAvatar(p)}</span><span class="zyra-page-result-main"><b>${esc(p.name)}</b><small class="small">${Number(p.followers||0)} seguidores</small></span><button class="miniAction" onclick="openZYRAPageAdvanced52352(${Number(p.id)})">Ver Página</button></div>`).join('')||'<div class="empty">Ainda não existem Páginas. Cria a primeira!</div>';
+    const mine=$('zyraMyPages530');
+    if(mine)mine.innerHTML=(r.pages||[]).filter(p=>p.is_admin).map(p=>`<button class="rowline" style="width:100%;background:none;color:inherit;text-align:left" onclick="openZYRAPageAdvanced52352(${Number(p.id)})"><b>${esc(p.name)}</b><span class="small">${Number(p.followers||0)} seguidores</span></button>`).join('')||'Ainda não administras nenhuma Página.';
+   }catch(e){box.textContent=e.message;}
+ };
+ // A nomenclatura de Loops substitui Reels nas opções visíveis da pesquisa.
+ document.addEventListener('DOMContentLoaded',()=>{
+   const tabs=$('zyraSearchTabs52352');
+   if(tabs){const b=tabs.querySelector('[data-kind="reels"]');if(b)b.textContent='Loops';}
+ });
+})();
+</script>
+"""
+HTML = HTML.replace("</body></html>", _ZYRA_V52353_UI + "</body></html>", 1)
+HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.53</title>', HTML, count=1)
+
+
 if __name__ == "__main__":
     init_db()
     print("\nZYRA V5.23.52 iniciada!")
