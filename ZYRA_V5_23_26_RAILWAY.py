@@ -6254,10 +6254,11 @@ def init_db():
 
 
 def _zyra_v558_page_member(db, page_id, user_id):
-    return db.execute("""SELECT p.id,p.name,p.avatar,p.cover,m.role
-        FROM zyra_pages p JOIN zyra_page_members m ON m.page_id=p.id
-        WHERE p.id=? AND m.user_id=? AND m.role IN ('admin','editor')""",
-        (int(page_id), int(user_id))).fetchone()
+    return db.execute("""SELECT p.id,p.name,p.avatar,p.cover,
+        CASE WHEN p.owner_id=? THEN 'admin' ELSE COALESCE(m.role,'editor') END AS role
+        FROM zyra_pages p LEFT JOIN zyra_page_members m ON m.page_id=p.id AND m.user_id=?
+        WHERE p.id=? AND (p.owner_id=? OR m.role IN ('admin','editor'))""",
+        (int(user_id), int(user_id), int(page_id), int(user_id))).fetchone()
 
 _ZYRA_V558_GET_PREVIOUS = ZYRAHandler.do_GET
 def _zyra_v558_get(self):
@@ -6268,11 +6269,13 @@ def _zyra_v558_get(self):
         if not user:
             self.send_json(401,{'error':'Inicia sessão para continuar.'}); return
         with connect_db() as db:
-            rows=db.execute("""SELECT p.id,p.name,p.avatar,p.cover,p.category,p.description,m.role,
+            rows=db.execute("""SELECT p.id,p.name,p.avatar,p.cover,p.category,p.description,
+                CASE WHEN p.owner_id=? THEN 'admin' ELSE COALESCE(m.role,'editor') END AS role,
                 (SELECT COUNT(*) FROM zyra_page_follows f WHERE f.page_id=p.id) followers
-                FROM zyra_pages p JOIN zyra_page_members m ON m.page_id=p.id
-                WHERE m.user_id=? AND m.role IN ('admin','editor') ORDER BY p.name COLLATE NOCASE""",
-                (user['id'],)).fetchall()
+                FROM zyra_pages p LEFT JOIN zyra_page_members m ON m.page_id=p.id AND m.user_id=?
+                WHERE p.owner_id=? OR (m.user_id=? AND m.role IN ('admin','editor'))
+                GROUP BY p.id ORDER BY p.name COLLATE NOCASE""",
+                (user['id'],user['id'],user['id'],user['id'])).fetchall()
         self.send_json(200,{'pages':[dict(x) for x in rows]}); return
     if route == '/api/social/feed':
         user=self.current_user()
@@ -6917,11 +6920,86 @@ _ZYRA_V563_FEED_IDENTITY = r"""
 </script>
 """
 HTML = HTML.replace('</body></html>', _ZYRA_V563_FEED_IDENTITY + '</body></html>', 1)
-HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.63</title>', HTML, count=1)
+HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.64</title>', HTML, count=1)
+
+# ZYRA V5.23.64 — seletor compacto no cabeçalho e sincronização fiável do avatar.
+_ZYRA_V564_HEADER_IDENTITY = r"""
+<style id="zyra-v52364-header-identity-style">
+.topactions{align-items:center;gap:7px}
+.zyraIdentityTab{width:43px!important;height:43px!important;min-width:43px!important;max-width:43px!important;flex:0 0 43px!important;padding:3px!important;border:1px solid #a94be0!important;border-radius:50%!important;background:#251333!important;display:none;align-items:center;justify-content:center;box-shadow:0 0 13px #a52cff30!important}
+.zyraIdentityTab .zyraIdentityTabFace{width:35px!important;height:35px!important;border:2px solid #d35aff!important;font-size:14px!important}
+.zyraIdentityTab>span:last-child{display:none!important}
+.zyraIdentityPopover{position:fixed!important;z-index:120!important;top:calc(env(safe-area-inset-top) + 112px)!important;right:12px!important;left:auto!important;width:min(340px,calc(100vw - 24px))!important;max-height:min(70vh,520px)!important;overflow:auto!important;padding:14px!important;border:1px solid #754096!important;border-radius:20px!important;background:rgba(25,14,36,.98)!important;box-shadow:0 15px 45px #000b!important;backdrop-filter:blur(18px)}
+.zyraIdentityPopover h3{margin:2px 3px 5px;font-size:16px}.zyraIdentityPopover>p{margin:0 3px 12px;color:#bdaaca;font-size:12px;line-height:1.4}
+.zyraIdentityChoice{width:100%;display:flex;align-items:center;gap:10px;padding:10px;margin:5px 0;border:1px solid #49305b;border-radius:15px;background:#21152e;color:#fff;text-align:left}
+.zyraIdentityChoice.selected{border-color:#d04cff;background:#382047}.zyraIdentityChoice .face{width:42px;height:42px;flex:0 0 42px;border-radius:50%;overflow:hidden;display:grid;place-items:center;background:linear-gradient(135deg,#7620ff,#e52bc5);font-weight:800}.zyraIdentityChoice .face img{width:100%;height:100%;object-fit:cover}.zyraIdentityChoice .detail{min-width:0;flex:1}.zyraIdentityChoice .detail b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}.zyraIdentityChoice small{display:block;color:#c7b2d4;font-size:11px;margin-top:3px}.zyraIdentityChoice .check{color:#f06be5;font-size:18px}
+.zyraIdentityPopover .manage-hint{padding:9px 10px;margin-top:8px;border-radius:12px;background:#ffffff09;color:#bdaaca;font-size:11px}
+body.zyra-light .zyraIdentityPopover{background:rgba(255,255,255,.98)!important;color:#24152f;border-color:#dfcce9!important}body.zyra-light .zyraIdentityChoice{background:#faf6fc;color:#24152f;border-color:#e5d8ed}body.zyra-light .zyraIdentityChoice.selected{background:#f1e2fa;border-color:#bc75dc}body.zyra-light .zyraIdentityChoice small,body.zyra-light .zyraIdentityPopover>p{color:#725d80}
+@media(max-width:390px){.topactions{gap:5px}.topactions .round{width:40px;height:40px}.zyraIdentityTab{width:40px!important;height:40px!important;min-width:40px!important;max-width:40px!important;flex-basis:40px!important}.zyraIdentityTab .zyraIdentityTabFace{width:33px!important;height:33px!important}}
+</style>
+<script id="zyra-v52364-header-identity-script">
+(function(){
+ if(window.__zyraV564HeaderInstalled)return;window.__zyraV564HeaderInstalled=true;
+ const $=id=>document.getElementById(id),safe=s=>String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ let pages=[],activeId=Number(localStorage.getItem('zyra_active_page_id')||0)||0,tab=null,pop=null,profileAvatar='';
+ const activePage=()=>pages.find(p=>Number(p.id)===activeId)||null;
+ function personalAvatar(){return profileAvatar||window.currentUser?.avatar||window.data?.avatar||''}
+ function face(p){const av=p?.avatar||(p===window.currentUser?personalAvatar():'');return av?'<img src="'+safe(av)+'" alt="">':safe((p?.name||window.currentUser?.name||'Z').slice(0,1).toUpperCase())}
+ function close(){pop?.classList.remove('open')}
+ function renderTab(){
+   const host=document.querySelector('.topactions');if(!host)return;
+   // Remove the older, space-consuming selector from the six-icon navigation row.
+   document.querySelectorAll('.tabs .zyraIdentityTab').forEach(x=>x.remove());
+   if(!pages.length){tab?.remove();tab=null;close();return}
+   if(!tab||!tab.isConnected){tab=document.createElement('button');tab.type='button';tab.className='zyraIdentityTab';tab.setAttribute('aria-label','Alternar entre perfil e Páginas');tab.title='Alternar identidade';tab.addEventListener('click',toggle);host.insertBefore(tab,host.firstChild)}
+   const a=activePage();tab.style.display='inline-flex';tab.innerHTML='<span class="zyraIdentityTabFace">'+face(a||window.currentUser)+'</span>';tab.title=a?'A utilizar '+a.name:'A utilizar o perfil pessoal';
+ }
+ function renderPop(){if(!pop)return;const u=window.currentUser||{},a=activePage();
+   pop.innerHTML='<h3>Alternar identidade</h3><p>Escolhe se queres navegar e interagir como perfil pessoal ou como uma das tuas Páginas.</p>'+ 
+   '<button class="zyraIdentityChoice '+(!a?'selected':'')+'" data-choice="0"><span class="face">'+face(u)+'</span><span class="detail"><b>'+safe(u.name||'Perfil pessoal')+'</b><small>Conta pessoal</small></span><span class="check">'+(!a?'✓':'')+'</span></button>'+ 
+   pages.map(p=>'<button class="zyraIdentityChoice '+(Number(p.id)===activeId?'selected':'')+'" data-choice="'+Number(p.id)+'"><span class="face">'+face(p)+'</span><span class="detail"><b>'+safe(p.name)+'</b><small>'+(p.role==='admin'?'Administras esta Página':'Tens acesso de editor')+' · '+Number(p.followers||0)+' seguidores</small></span><span class="check">'+(Number(p.id)===activeId?'✓':'')+'</span></button>').join('')+
+   '<div class="manage-hint">Só aparecem Páginas que criaste, administras ou onde tens permissão de editor.</div>';
+   pop.querySelectorAll('[data-choice]').forEach(b=>b.addEventListener('click',async()=>{const id=Number(b.dataset.choice)||0;const ok=await window.zyraSetPageIdentity?.(id);if(ok===false)return;activeId=id;if(id){const p=pages.find(x=>Number(x.id)===id);if(p&&typeof window.openZYRAPageAdvanced52352==='function')await window.openZYRAPageAdvanced52352(id)}else{document.body.classList.remove('zyra-page-open');const d=$('zyraPageDetail530'),dir=$('zyraPagesDirectory530');if(d)d.hidden=true;if(dir)dir.hidden=false;if(typeof window.go==='function')window.go('profile')}renderTab();close()}));
+ }
+ function toggle(){if(!pop){pop=document.createElement('div');pop.className='zyraIdentityPopover';pop.id='zyraIdentityPopover';document.body.appendChild(pop);document.addEventListener('click',e=>{if(pop?.classList.contains('open')&&!pop.contains(e.target)&&!tab?.contains(e.target))close()})}renderPop();pop.classList.toggle('open')}
+ async function loadPages(){
+   if(!window.currentUser?.id){pages=[];renderTab();return}
+   try{const r=await window.socialRequest('/api/social/pages/mine');pages=Array.isArray(r.pages)?r.pages:[];}catch(e){pages=[]}
+   if(activeId&&!pages.some(p=>Number(p.id)===activeId)){activeId=0;localStorage.removeItem('zyra_active_page_id');await window.zyraSetPageIdentity?.(0)}
+   renderTab();
+ }
+ async function loadAvatar(){
+   const id=Number(window.currentUser?.id||0);if(!id)return;
+   try{const r=await window.socialRequest('/api/social/profile?user_id='+id);const p=r?.profile||{};profileAvatar=p.avatar||p.photo||p.profile_photo||'';if(profileAvatar){window.currentUser.avatar=profileAvatar;if(window.data)window.data.avatar=profileAvatar;}}
+   catch(e){profileAvatar=window.data?.avatar||window.currentUser?.avatar||''}
+   syncAvatar();
+ }
+ function syncAvatar(){
+   const u=window.currentUser||{},av=personalAvatar(),initial=(u.name||'Z').slice(0,1).toUpperCase();
+   const mini=$('miniAvatar');if(mini)mini.innerHTML=av?'<img src="'+safe(av)+'" alt="Fotografia do perfil">':initial;
+   const ownProfile=$('profileAvatar');if(ownProfile)ownProfile.innerHTML=av?'<img src="'+safe(av)+'" alt="Fotografia do perfil">':initial;
+   document.querySelectorAll('.own-note .note-avatar').forEach(x=>x.innerHTML=av?'<img src="'+safe(av)+'" alt="">':initial);
+   if(!activePage()&&tab)tab.innerHTML='<span class="zyraIdentityTabFace">'+face(u)+'</span>';
+ }
+ // Keep avatar synced after profile updates and after any app view re-render.
+ const req=window.socialRequest;if(typeof req==='function'&&!req.__v564AvatarWatch){const wrapped=async function(url){const result=await req.apply(this,arguments);if(typeof url==='string'&&(/profile|account|user-state/.test(url))){setTimeout(()=>{loadAvatar();},80)}return result};wrapped.__v564AvatarWatch=true;window.socialRequest=wrapped}
+ const oldEnter=window.enterZYRA;if(typeof oldEnter==='function'&&!oldEnter.__v564Wrapped){const wrapped=async function(){const r=await oldEnter.apply(this,arguments);await Promise.all([loadPages(),loadAvatar()]);return r};wrapped.__v564Wrapped=true;window.enterZYRA=wrapped}
+ window.addEventListener('zyra:login',()=>{loadPages();loadAvatar()});
+ document.addEventListener('DOMContentLoaded',()=>{if(window.currentUser?.id){loadPages();loadAvatar()}});
+ // Profile editor may update the global state without a network wrapper; refresh on returning to profile/feed.
+ const oldGo=window.go;if(typeof oldGo==='function'&&!oldGo.__v564Wrapped){const wrapped=function(id){const r=oldGo.apply(this,arguments);if(id==='profile'||id==='home'){syncAvatar();setTimeout(loadAvatar,120)}return r};wrapped.__v564Wrapped=true;window.go=wrapped}
+ window.zyraRefreshCompactIdentity=loadPages;
+ // Retry briefly after authentication; this also covers login flows that do not dispatch custom events.
+ let tries=0;const timer=setInterval(()=>{if(window.currentUser?.id){loadPages();loadAvatar();if(++tries>=5)clearInterval(timer)}else if(++tries>=30)clearInterval(timer)},500);
+})();
+</script>
+"""
+HTML = HTML.replace('</body></html>', _ZYRA_V564_HEADER_IDENTITY + '</body></html>', 1)
+HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.64</title>', HTML, count=1)
 
 if __name__ == "__main__":
     init_db()
-    print("\nZYRA V5.23.63 iniciada!")
+    print("\nZYRA V5.23.64 iniciada!")
     print("Base de dados:", DB_PATH)
     print(f"Servidor pronto em {HOST}:{PORT}")
     print("Recuperação de palavra-passe: configura SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, SMTP_FROM e ZYRA_PUBLIC_URL no Railway.")
