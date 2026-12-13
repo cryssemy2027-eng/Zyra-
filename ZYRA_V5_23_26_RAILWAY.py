@@ -6543,3 +6543,42 @@ body.zyra-light .zyra-identity-switch{background:#fff;border-color:#dfcce9}body.
 """
 HTML = HTML.replace('</body></html>', _ZYRA_V558_UI + '</body></html>', 1)
 HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.58</title>', HTML, count=1)
+
+
+# V5.23.59 — o botão Z (Início) também sai corretamente do modo de perfil de Página.
+_ZYRA_V559_HOME_FIX = r"""
+<script id="zyra-v52359-home-fix">
+(function(){
+  function returnToZYRAHome(ev, button){
+    if(ev){ev.preventDefault();ev.stopPropagation();if(ev.stopImmediatePropagation)ev.stopImmediatePropagation();}
+    // O modo de perfil de Página aplicava CSS que escondia todas as outras telas.
+    document.body.classList.remove('zyra-page-open');
+    const detail=document.getElementById('zyraPageDetail530');
+    const directory=document.getElementById('zyraPagesDirectory530');
+    if(detail)detail.hidden=true;
+    if(directory)directory.hidden=false;
+    // Não altera a identidade pessoal/Página selecionada; apenas regressa ao Feed.
+    if(typeof window.go==='function')window.go('home',button||document.querySelector('.zyraMini'));
+    else {
+      document.querySelectorAll('.screen').forEach(s=>s.classList.toggle('active',s.id==='home'));
+      if(typeof window.loadSocialFeed==='function')window.loadSocialFeed(true);
+    }
+    window.scrollTo({top:0,behavior:'smooth'});
+  }
+  window.returnToZYRAHome=returnToZYRAHome;
+  document.querySelectorAll('.zyraMini').forEach(btn=>{
+    btn.addEventListener('click',ev=>returnToZYRAHome(ev,btn),true);
+  });
+  // O logótipo Z no cabeçalho também funciona como atalho para Início.
+  document.querySelectorAll('.brand .logo').forEach(logo=>{
+    logo.setAttribute('role','button');logo.setAttribute('tabindex','0');
+    logo.setAttribute('aria-label','Ir para o Feed principal');
+    logo.style.cursor='pointer';
+    logo.addEventListener('click',ev=>returnToZYRAHome(ev,logo),true);
+    logo.addEventListener('keydown',ev=>{if(ev.key==='Enter'||ev.key===' '){returnToZYRAHome(ev,logo)} });
+  });
+})();
+</script>
+"""
+HTML = HTML.replace('</body></html>', _ZYRA_V559_HOME_FIX + '</body></html>', 1)
+HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.59</title>', HTML, count=1)
