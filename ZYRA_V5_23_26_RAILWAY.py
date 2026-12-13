@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ZYRA V5.23.52 — Páginas avançadas, pesquisa por categorias e gestão de Páginas.
+# ZYRA V5.23.58 — Identidade das Páginas no Feed principal.
 # Base V5.15: Grupos, Market, Eventos e Descobrir preservados.
 # Requer apenas Python 3; HTML, CSS e JavaScript estão incorporados.
 # A base de dados ZYRA.db é criada automaticamente na primeira execução.
@@ -5823,7 +5823,7 @@ def _zyra_v52352_post(self):
                 name=str(payload.get('name','')).strip()[:80]
                 category=str(payload.get('category','')).strip()[:50]
                 description=str(payload.get('description','')).strip()[:500]
-                avatar=str(payload.get('avatar',''))[:1500000]
+                avatar=str(payload.get('avatar',''))[:7500000]
                 cover=str(payload.get('cover',''))[:3000000]
                 privacy=str(payload.get('privacy','public'))
                 handle=str(payload.get('handle','')).strip().lstrip('@')[:40]
@@ -5842,7 +5842,7 @@ def _zyra_v52352_post(self):
             pid=int(payload.get('page_id',0)); member=db.execute("SELECT role FROM zyra_page_members WHERE page_id=? AND user_id=?",(pid,user['id'])).fetchone()
             if not member or member['role'] not in ('admin','editor'):
                 self.send_json(403,{'error':'Só administradores ou editores podem editar esta Página.'}); return
-            fields={'name':str(payload.get('name','')).strip()[:80], 'category':str(payload.get('category','')).strip()[:50], 'description':str(payload.get('description','')).strip()[:500], 'avatar':str(payload.get('avatar',''))[:1500000], 'cover':str(payload.get('cover',''))[:3000000], 'privacy':str(payload.get('privacy','public')), 'handle':str(payload.get('handle','')).strip().lstrip('@')[:40], 'website':str(payload.get('website','')).strip()[:200], 'contact':str(payload.get('contact','')).strip()[:120], 'location':str(payload.get('location','')).strip()[:120], 'action_label':str(payload.get('action_label','')).strip()[:40], 'action_url':str(payload.get('action_url','')).strip()[:250]}
+            fields={'name':str(payload.get('name','')).strip()[:80], 'category':str(payload.get('category','')).strip()[:50], 'description':str(payload.get('description','')).strip()[:500], 'avatar':str(payload.get('avatar',''))[:7500000], 'cover':str(payload.get('cover',''))[:3000000], 'privacy':str(payload.get('privacy','public')), 'handle':str(payload.get('handle','')).strip().lstrip('@')[:40], 'website':str(payload.get('website','')).strip()[:200], 'contact':str(payload.get('contact','')).strip()[:120], 'location':str(payload.get('location','')).strip()[:120], 'action_label':str(payload.get('action_label','')).strip()[:40], 'action_url':str(payload.get('action_url','')).strip()[:250]}
             if len(fields['name'])<3 or not fields['category']: self.send_json(400,{'error':'Nome e categoria são obrigatórios.'}); return
             if fields['privacy'] not in ('public','private'): fields['privacy']='public'
             for key,mimes in (('avatar',('image/jpeg','image/png','image/webp')),('cover',('image/jpeg','image/png','image/webp'))):
@@ -5865,7 +5865,7 @@ _ZYRA_V52352_UI = r"""<style id="zyra-pages-advanced-style-v52352">
   let box=$('zyraPageCreateModal52352');if(!box){box=document.createElement('div');box.id='zyraPageCreateModal52352';box.className='modalback';box.innerHTML=`<div class="modal"><h2>Criar Página ZYRA</h2><p class="small">Preenche as informações para apresentar a tua marca, projeto ou comunidade.</p><input id="zPageName52352" class="field" maxlength="80" placeholder="Nome da Página *"><select id="zPageCategory52352" class="field"><option value="">Escolher categoria *</option><option>Entretenimento</option><option>Criador de conteúdo digital</option><option>Negócio</option><option>Educação</option><option>Comunidade</option><option>Desporto</option><option>Música</option><option>Tecnologia</option><option>Outra</option></select><textarea id="zPageDesc52352" class="field" maxlength="500" placeholder="Descrição da Página"></textarea><input id="zPageHandle52352" class="field" maxlength="40" placeholder="Nome de utilizador (@nome) — opcional"><input id="zPageWebsite52352" class="field" maxlength="200" placeholder="Website ou ligação — opcional"><input id="zPageContact52352" class="field" maxlength="120" placeholder="Contacto — opcional"><input id="zPageLocation52352" class="field" maxlength="120" placeholder="Localização — opcional"><input id="zPageActionLabel52352" class="field" maxlength="40" placeholder="Botão de ação (ex.: Contactar) — opcional"><input id="zPageActionUrl52352" class="field" maxlength="250" placeholder="Ligação do botão de ação — opcional"><div class="zyra-page-form-grid"><label class="zyra-page-file">Fotografia de perfil<input id="zPageAvatar52352" type="file" accept="image/png,image/jpeg,image/webp"></label><label class="zyra-page-file">Fotografia de capa<input id="zPageCover52352" type="file" accept="image/png,image/jpeg,image/webp"></label><label class="wide small">Visibilidade<select id="zPagePrivacy52352" class="field"><option value="public">Página pública</option><option value="private">Página privada</option></select></label></div><div class="modalactions"><button onclick="document.getElementById('zyraPageCreateModal52352').classList.remove('show')">Cancelar</button><button class="primary" onclick="submitZYRAPageCreate52352()">Criar Página</button></div></div>`;document.body.appendChild(box)}box.classList.add('show');
  };
  async function readImage(id,max){const f=$(id)?.files?.[0];if(!f)return '';if(!['image/jpeg','image/png','image/webp'].includes(f.type)||f.size>max)throw Error('Imagem inválida ou demasiado grande. Usa JPG, PNG ou WebP.');return await new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(r.result);r.onerror=()=>no(Error('Não foi possível ler a imagem.'));r.readAsDataURL(f)})}
- window.submitZYRAPageCreate52352=async function(){const name=$('zPageName52352')?.value.trim(),category=$('zPageCategory52352')?.value;if(!name||name.length<3||!category){toast('Indica o nome e a categoria da Página.');return}try{const avatarData=await readImage('zPageAvatar52352',1*1024*1024),coverData=await readImage('zPageCover52352',2*1024*1024);const r=await socialRequest('/api/social/pages/create','POST',{name,category,description:$('zPageDesc52352').value,handle:$('zPageHandle52352').value,website:$('zPageWebsite52352').value,contact:$('zPageContact52352').value,location:$('zPageLocation52352').value,action_label:$('zPageActionLabel52352').value,action_url:$('zPageActionUrl52352').value,avatar:avatarData,cover:coverData,privacy:$('zPagePrivacy52352').value});$('zyraPageCreateModal52352').classList.remove('show');toast('Página criada com sucesso.');await loadZYRAPages530();if(r.page_id)openZYRAPageAdvanced52352(r.page_id)}catch(e){toast(e.message||'Não foi possível criar a Página.')}};
+ window.submitZYRAPageCreate52352=async function(){const name=$('zPageName52352')?.value.trim(),category=$('zPageCategory52352')?.value;if(!name||name.length<3||!category){toast('Indica o nome e a categoria da Página.');return}try{const avatarData=await readImage('zPageAvatar52352',5*1024*1024),coverData=await readImage('zPageCover52352',2*1024*1024);const r=await socialRequest('/api/social/pages/create','POST',{name,category,description:$('zPageDesc52352').value,handle:$('zPageHandle52352').value,website:$('zPageWebsite52352').value,contact:$('zPageContact52352').value,location:$('zPageLocation52352').value,action_label:$('zPageActionLabel52352').value,action_url:$('zPageActionUrl52352').value,avatar:avatarData,cover:coverData,privacy:$('zPagePrivacy52352').value});$('zyraPageCreateModal52352').classList.remove('show');toast('Página criada com sucesso.');await loadZYRAPages530();if(r.page_id)openZYRAPageAdvanced52352(r.page_id)}catch(e){toast(e.message||'Não foi possível criar a Página.')}};
  window.openZYRAPageAdvanced52352=async function(id){try{const r=await socialRequest('/api/social/pages');const p=(r.pages||[]).find(x=>Number(x.id)===Number(id));if(!p){toast('Página não encontrada.');return}activePage=p;$('zyraPagesDirectory530').hidden=true;const d=$('zyraPageDetail530');d.hidden=false;d.innerHTML=`<button class="miniAction" onclick="closeZYRAPageAdvanced52352()">‹ Voltar às Páginas</button><div class="card" style="padding:0;overflow:hidden"><div class="zyra-page-cover" style="${p.cover?`background-image:url('${p.cover}')`:''}"></div><div class="zyra-page-identity"><span class="zyra-page-avatar">${avatar(p)}</span><div><h2>${esc(p.name)}</h2><small class="small">${esc(p.category)} · ${Number(p.followers||0)} seguidores</small></div></div><div style="padding:13px"><p>${esc(p.description||'Esta Página ainda não adicionou uma descrição.')}</p><div class="small">${p.handle?'@'+esc(p.handle)+' · ':''}${p.location?esc(p.location)+' · ':''}${p.website?`<a href="${esc(p.website)}" target="_blank" rel="noopener">Website</a>`:''}${p.contact?' · '+esc(p.contact):''}</div>${p.action_label&&p.action_url?`<p><a class="primary" href="${esc(p.action_url)}" target="_blank" rel="noopener">${esc(p.action_label)}</a></p>`:''}<div class="zyra-page-actions">${p.is_admin?'<button class="primary" onclick="editZYRAPage52352()">✎ Editar Página</button><button onclick="openZYRAPageStudio52352()">▥ Studio</button><button onclick="openZYRAPageSettings52352()">⚙ Definições</button>':`<button class="primary" onclick="followZYRAPage530(${Number(p.id)},${!p.following})">${p.following?'A seguir':'＋ Seguir Página'}</button>`}<button onclick="copyZYRAPageLink52352(${Number(p.id)})">↗ Copiar link</button></div><div class="zyra-page-statgrid"><div class="zyra-page-stat"><b>${Number(p.followers||0)}</b><small>Seguidores</small></div><div class="zyra-page-stat"><b>${Number(p.loops||0)}</b><small>Loops</small></div><div class="zyra-page-stat"><b>${p.is_admin?'Admin':'Pública'}</b><small>Gestão</small></div></div></div></div><div class="zyra-page-tabs"><button class="active">Publicações</button><button onclick="toast('Galeria de fotos da Página')">Fotos</button><button onclick="toast('Loops publicados pela Página')">Loops</button><button onclick="toast('Informações da Página')">Sobre</button></div><div class="card"><h3>Publicações da Página</h3><div class="empty">As publicações desta Página aparecerão aqui.</div></div>`;window.scrollTo({top:0,behavior:'smooth'})}catch(e){toast(e.message||'Não foi possível abrir a Página.')}};
  window.closeZYRAPageAdvanced52352=function(){$('zyraPageDetail530').hidden=true;$('zyraPagesDirectory530').hidden=false;activePage=null;loadZYRAPages530()};
  window.editZYRAPage52352=async function(){if(!activePage)return;const p=activePage;let name=prompt('Nome da Página',p.name);if(name===null)return;let category=prompt('Categoria',p.category);if(category===null)return;let description=prompt('Descrição',p.description||'');if(description===null)return;try{await socialRequest('/api/social/pages/update','POST',{page_id:p.id,name,category,description,avatar:p.avatar||'',cover:p.cover||'',privacy:p.privacy||'public',handle:p.handle||'',website:p.website||'',contact:p.contact||'',location:p.location||'',action_label:p.action_label||'',action_url:p.action_url||''});toast('Página atualizada.');openZYRAPageAdvanced52352(p.id);loadZYRAPages530()}catch(e){toast(e.message)}};
@@ -6124,19 +6124,19 @@ body.zyra-page-open .zyra-page-profile{border:0!important;border-radius:0!import
        ${pageMenu(p)}
        ${p.description?`<p class="zyra-page-bio">${esc(p.description)}</p>`:''}
        <nav class="zyra-page-profile-tabs" id="zyraPageProfileTabs52353" aria-label="Navegação da Página">
-        ${['Feed','Fotos','Loops'].map((t,i)=>`<button type="button" data-tab="${t}" class="${i===0?'active':''}" onclick="zyraPageProfileTab52353('${t}')">${t==='Feed'?'⌂ Feed':t==='Fotos'?'▧ Fotos':'▷ Loops'}</button>`).join('')}
+        ${['Fotos','Loops'].map((t,i)=>`<button type="button" data-tab="${t}" class="${i===0?'active':''}" onclick="zyraPageProfileTab52353('${t}')">${t==='Fotos'?'▧ Fotos':'▷ Loops'}</button>`).join('')}
        </nav>
        <div class="zyra-page-profile-content" id="zyraPageProfileContent52353"></div>
        ${p.is_admin?'<input id="zyraPageAvatarUpload52355" type="file" accept="image/jpeg,image/png,image/webp" hidden onchange="uploadZYRAPageImage52355(\'avatar\',this)"><input id="zyraPageCoverUpload52355" type="file" accept="image/jpeg,image/png,image/webp" hidden onchange="uploadZYRAPageImage52355(\'cover\',this)">':''}
       </section>`;
-     await showTab('Feed');
+     await showTab('Fotos');
      window.scrollTo({top:0,behavior:'smooth'});
    }catch(e){toast(e.message||'Não foi possível abrir a Página.');}
  };
  window.uploadZYRAPageImage52355=async function(kind,input){
    if(!current||!current.is_admin||!input?.files?.[0])return;
-   const file=input.files[0],limit=kind==='avatar'?1024*1024:2*1024*1024;
-   if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>limit){toast(kind==='avatar'?'A foto de perfil deve ser JPG, PNG ou WebP e ter até 1 MB.':'A capa deve ser JPG, PNG ou WebP e ter até 2 MB.');input.value='';return;}
+   const file=input.files[0],limit=kind==='avatar'?5*1024*1024:2*1024*1024;
+   if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>limit){toast(kind==='avatar'?'A foto de perfil deve ser JPG, PNG ou WebP e ter até 5 MB.':'A capa deve ser JPG, PNG ou WebP e ter até 2 MB.');input.value='';return;}
    try{
      const data=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(new Error('Não foi possível ler a imagem.'));reader.readAsDataURL(file)});
      const p=current;
@@ -6194,7 +6194,7 @@ HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.57</title
 
 if __name__ == "__main__":
     init_db()
-    print("\nZYRA V5.23.57 iniciada!")
+    print("\nZYRA V5.23.58 iniciada!")
     print("Base de dados:", DB_PATH)
     print(f"Servidor pronto em {HOST}:{PORT}")
     print("Recuperação de palavra-passe: configura SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, SMTP_FROM e ZYRA_PUBLIC_URL no Railway.")
@@ -6210,3 +6210,336 @@ if __name__ == "__main__":
 # A capa de 2 MB pode ocupar aproximadamente 2,8 MB em Base64; o campo recebe 3 MB.
 
 # ZYRA V5.23.57 — correção de ecrã único ao abrir perfis de Página.
+
+
+# ============================================================
+# ZYRA V5.23.58 — Identidade da Página no Feed principal.
+# Migração estritamente aditiva: não elimina nem recria dados/tabelas.
+# ============================================================
+import base64 as _zyra_base64
+import io as _zyra_io
+
+# O limite global já comporta imagens em Base64 de até 5 MB e os campos JSON.
+MAX_BODY = max(MAX_BODY, 18 * 1024 * 1024)
+
+_ZYRA_V558_INIT_PREVIOUS = init_db
+def init_db():
+    _ZYRA_V558_INIT_PREVIOUS()
+    with connect_db() as db:
+        cols = {r['name'] for r in db.execute("PRAGMA table_info(social_posts)").fetchall()}
+        if 'page_id' not in cols:
+            db.execute("ALTER TABLE social_posts ADD COLUMN page_id INTEGER")
+        page_cols={r['name'] for r in db.execute("PRAGMA table_info(zyra_pages)").fetchall()}
+        if 'verified' not in page_cols:
+            db.execute("ALTER TABLE zyra_pages ADD COLUMN verified INTEGER NOT NULL DEFAULT 0")
+        db.executescript("""
+        CREATE INDEX IF NOT EXISTS idx_social_posts_page_time
+          ON social_posts(page_id,created_at DESC);
+        CREATE TABLE IF NOT EXISTS zyra_page_post_reactions(
+          post_id INTEGER NOT NULL, page_id INTEGER NOT NULL, reaction TEXT NOT NULL,
+          created_at REAL NOT NULL, PRIMARY KEY(post_id,page_id),
+          FOREIGN KEY(post_id) REFERENCES social_posts(id) ON DELETE CASCADE,
+          FOREIGN KEY(page_id) REFERENCES zyra_pages(id) ON DELETE CASCADE
+        );
+        CREATE TABLE IF NOT EXISTS zyra_page_post_comments(
+          id INTEGER PRIMARY KEY AUTOINCREMENT, post_id INTEGER NOT NULL,
+          page_id INTEGER NOT NULL, body TEXT NOT NULL, parent_comment_id INTEGER,
+          parent_social_comment_id INTEGER, created_at REAL NOT NULL,
+          FOREIGN KEY(post_id) REFERENCES social_posts(id) ON DELETE CASCADE,
+          FOREIGN KEY(page_id) REFERENCES zyra_pages(id) ON DELETE CASCADE,
+          FOREIGN KEY(parent_comment_id) REFERENCES zyra_page_post_comments(id) ON DELETE CASCADE
+        );
+        CREATE TABLE IF NOT EXISTS zyra_page_post_shares(
+          id INTEGER PRIMARY KEY AUTOINCREMENT, post_id INTEGER NOT NULL,
+          page_id INTEGER NOT NULL, created_at REAL NOT NULL,
+          FOREIGN KEY(post_id) REFERENCES social_posts(id) ON DELETE CASCADE,
+          FOREIGN KEY(page_id) REFERENCES zyra_pages(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_zyra_page_post_comments
+          ON zyra_page_post_comments(post_id,created_at);
+        """)
+        comment_cols={r['name'] for r in db.execute("PRAGMA table_info(zyra_page_post_comments)").fetchall()}
+        if 'parent_social_comment_id' not in comment_cols:
+            db.execute("ALTER TABLE zyra_page_post_comments ADD COLUMN parent_social_comment_id INTEGER")
+
+
+def _zyra_v558_page_member(db, page_id, user_id):
+    return db.execute("""SELECT p.id,p.name,p.avatar,p.cover,m.role
+        FROM zyra_pages p JOIN zyra_page_members m ON m.page_id=p.id
+        WHERE p.id=? AND m.user_id=? AND m.role IN ('admin','editor')""",
+        (int(page_id), int(user_id))).fetchone()
+
+_ZYRA_V558_GET_PREVIOUS = ZYRAHandler.do_GET
+def _zyra_v558_get(self):
+    from urllib.parse import urlparse, parse_qs
+    parsed=urlparse(self.path); route=parsed.path; query=parse_qs(parsed.query)
+    if route == '/api/social/pages/mine':
+        user=self.current_user()
+        if not user:
+            self.send_json(401,{'error':'Inicia sessão para continuar.'}); return
+        with connect_db() as db:
+            rows=db.execute("""SELECT p.id,p.name,p.avatar,p.cover,p.category,p.description,m.role,
+                (SELECT COUNT(*) FROM zyra_page_follows f WHERE f.page_id=p.id) followers
+                FROM zyra_pages p JOIN zyra_page_members m ON m.page_id=p.id
+                WHERE m.user_id=? AND m.role IN ('admin','editor') ORDER BY p.name COLLATE NOCASE""",
+                (user['id'],)).fetchall()
+        self.send_json(200,{'pages':[dict(x) for x in rows]}); return
+    if route == '/api/social/feed':
+        user=self.current_user()
+        if not user:
+            self.send_json(401,{'error':'Inicia sessão para continuar.'}); return
+        try:
+            limit=max(1,min(int(query.get('limit',['30'])[0]),50)); offset=max(0,int(query.get('offset',['0'])[0]))
+        except (TypeError,ValueError):
+            self.send_json(400,{'error':'Paginação inválida.'}); return
+        personal=self.social_feed(user['id'],limit,offset)
+        active_page_id=int(query.get('acting_page_id',['0'])[0] or 0)
+        with connect_db() as db:
+            if active_page_id and not _zyra_v558_page_member(db,active_page_id,user['id']): active_page_id=0
+            rows=db.execute("""SELECT p.id,p.user_id,p.page_id,p.body,p.image,p.audience,p.created_at,
+                    pg.name AS page_name,pg.avatar AS page_avatar,
+                    (SELECT COUNT(*) FROM social_likes l WHERE l.post_id=p.id) +
+                    (SELECT COUNT(*) FROM zyra_page_post_reactions pr WHERE pr.post_id=p.id) AS likes,
+                    (SELECT pr.reaction FROM zyra_page_post_reactions pr WHERE pr.post_id=p.id AND pr.page_id=?) AS page_reaction,
+                    (SELECT l.reaction FROM social_likes l WHERE l.post_id=p.id AND l.user_id=?) AS my_reaction
+                FROM social_posts p JOIN zyra_pages pg ON pg.id=p.page_id
+                WHERE p.page_id IS NOT NULL AND (pg.privacy='public' OR EXISTS(
+                  SELECT 1 FROM zyra_page_members m WHERE m.page_id=pg.id AND m.user_id=?))
+                ORDER BY p.created_at DESC LIMIT ? OFFSET ?""",
+                (active_page_id,user['id'],user['id'],limit,offset)).fetchall()
+            page_post_ids={int(r['id']) for r in rows}
+            personal=[x for x in personal if int(x.get('id',0)) not in page_post_ids]
+            page_items=[]
+            for row in rows:
+                item=dict(row)
+                item.update({'name':item.pop('page_name'),'avatar':item.pop('page_avatar'),
+                    'owner_id':item['user_id'],'owner':'page','is_page_post':True,
+                    'time':time.strftime('%d/%m/%Y %H:%M',time.localtime(item.pop('created_at'))),
+                    'text':item.pop('body'),'liked':bool(item.get('page_reaction') if active_page_id else item.get('my_reaction')),
+                    'my_reaction':(item.get('page_reaction') if active_page_id else item.get('my_reaction')) or '',
+                    'is_saved':bool(db.execute('SELECT 1 FROM social_saved_posts WHERE post_id=? AND user_id=?',(item['id'],user['id'])).fetchone())})
+                counts={emoji:0 for emoji in ('❤️','😂','😮','😢','😡','🔥')}
+                for rr in db.execute("SELECT reaction,COUNT(*) total FROM social_likes WHERE post_id=? GROUP BY reaction",(item['id'],)).fetchall():
+                    if rr['reaction'] in counts: counts[rr['reaction']]+=rr['total']
+                for rr in db.execute("SELECT reaction,COUNT(*) total FROM zyra_page_post_reactions WHERE post_id=? GROUP BY reaction",(item['id'],)).fetchall():
+                    if rr['reaction'] in counts: counts[rr['reaction']]+=rr['total']
+                item['reaction_counts']=counts
+                comments=[dict(c) for c in db.execute("""SELECT c.id+1000000000 AS id,c.body AS text,
+                    CASE WHEN c.parent_comment_id IS NOT NULL THEN c.parent_comment_id+1000000000
+                         ELSE c.parent_social_comment_id END AS parent_comment_id,
+                    pg.name AS name,0 AS likes,0 AS liked,1 AS is_page_comment
+                    FROM zyra_page_post_comments c JOIN zyra_pages pg ON pg.id=c.page_id
+                    WHERE c.post_id=? ORDER BY c.created_at ASC LIMIT 80""",(item['id'],)).fetchall()]
+                comments += [dict(c) for c in db.execute("""SELECT c.id,c.body AS text,c.parent_comment_id,u.name,
+                    (SELECT COUNT(*) FROM social_comment_likes cl WHERE cl.comment_id=c.id) AS likes,
+                    EXISTS(SELECT 1 FROM social_comment_likes cl WHERE cl.comment_id=c.id AND cl.user_id=?) AS liked
+                    FROM social_comments c JOIN auth_users u ON u.id=c.user_id
+                    WHERE c.post_id=? ORDER BY c.created_at ASC LIMIT 80""",(user['id'],item['id'])).fetchall()]
+                item['comments']=comments
+                page_items.append(item)
+        merged=sorted(personal+page_items,key=lambda x:x.get('created_at',0) if 'created_at' in x else time.mktime(time.strptime(x.get('time','01/01/1970 00:00'),'%d/%m/%Y %H:%M')),reverse=True)
+        self.send_json(200,{'posts':merged[:limit]}); return
+    return _ZYRA_V558_GET_PREVIOUS(self)
+ZYRAHandler.do_GET=_zyra_v558_get
+
+_ZYRA_V558_POST_PREVIOUS = ZYRAHandler.do_POST
+def _zyra_v558_post(self):
+    if not self.path.startswith('/api/social/'):
+        return _ZYRA_V558_POST_PREVIOUS(self)
+    user=self.current_user()
+    if not user:
+        self.send_json(401,{'error':'Inicia sessão para continuar.'}); return
+    try:
+        raw=self.rfile.read(int(self.headers.get('Content-Length','0')))
+        payload=json.loads(raw.decode('utf-8'))
+    except Exception as e:
+        self.send_json(400,{'error':str(e)}); return
+    page_id=payload.get('page_id') or payload.get('acting_page_id')
+    # Publicação em nome da Página: page_id é validado no servidor.
+    if self.path == '/api/social/loops' and page_id:
+        caption=str(payload.get('caption','')).strip()[:500]
+        video=str(payload.get('video','')); mime=str(payload.get('mime_type','video/mp4')).lower()
+        if mime not in ('video/mp4','video/webm','video/quicktime') or not video.startswith('data:'+mime+';base64,') or len(video.encode('utf-8'))>12*1024*1024:
+            self.send_json(400,{'error':'Vídeo inválido ou demasiado grande (máximo 9 MB).'}); return
+        with connect_db() as db:
+            page=_zyra_v558_page_member(db,page_id,user['id'])
+            if not page: self.send_json(403,{'error':'Não administras esta Página.'}); return
+            cur=db.execute('INSERT INTO zyra_page_loops(page_id,caption,video_data,mime_type,created_at) VALUES(?,?,?,?,?)',(int(page_id),caption,video,mime,time.time()))
+        self.send_json(201,{'ok':True,'loop_id':cur.lastrowid,'page_id':int(page_id)}); return
+    if self.path == '/api/social/posts' and page_id:
+        body=str(payload.get('text','')).strip(); img=str(payload.get('image',''))
+        if not body and not img: self.send_json(400,{'error':'Escreve uma publicação ou escolhe uma imagem.'}); return
+        if len(body)>5000 or len(img)>12*1024*1024 or (img and not img.startswith('data:image/')):
+            self.send_json(400,{'error':'Publicação ou imagem inválida/demasiado grande.'}); return
+        with connect_db() as db:
+            page=_zyra_v558_page_member(db,page_id,user['id'])
+            if not page: self.send_json(403,{'error':'Não administras esta Página.'}); return
+            cur=db.execute("INSERT INTO social_posts(user_id,page_id,body,image,audience,created_at) VALUES(?,?,?,?,?,?)",
+                (user['id'],int(page_id),body,img,'public',time.time()))
+        self.send_json(201,{'ok':True,'post_id':cur.lastrowid,'page_id':int(page_id)}); return
+    # Reações em nome da Página, sem confundir com a reação pessoal do administrador.
+    if self.path in ('/api/social/reaction','/api/social/like') and page_id:
+        pid=int(payload.get('post_id',0)); reaction=str(payload.get('reaction','❤️')).strip()
+        if reaction not in {'❤️','😂','😮','😢','😡','🔥'}:
+            self.send_json(400,{'error':'Reação inválida.'}); return
+        with connect_db() as db:
+            page=_zyra_v558_page_member(db,page_id,user['id'])
+            post=db.execute('SELECT id FROM social_posts WHERE id=?',(pid,)).fetchone()
+            if not page: self.send_json(403,{'error':'Não administras esta Página.'}); return
+            if not post: self.send_json(404,{'error':'Publicação não encontrada.'}); return
+            old=db.execute('SELECT reaction FROM zyra_page_post_reactions WHERE post_id=? AND page_id=?',(pid,int(page_id))).fetchone()
+            if old and old['reaction']==reaction:
+                db.execute('DELETE FROM zyra_page_post_reactions WHERE post_id=? AND page_id=?',(pid,int(page_id))); selected=None
+            else:
+                db.execute('INSERT INTO zyra_page_post_reactions(post_id,page_id,reaction,created_at) VALUES(?,?,?,?) ON CONFLICT(post_id,page_id) DO UPDATE SET reaction=excluded.reaction,created_at=excluded.created_at',(pid,int(page_id),reaction,time.time())); selected=reaction
+            total=db.execute('SELECT (SELECT COUNT(*) FROM social_likes WHERE post_id=?)+(SELECT COUNT(*) FROM zyra_page_post_reactions WHERE post_id=?)',(pid,pid)).fetchone()[0]
+        self.send_json(200,{'ok':True,'reaction':selected,'liked':bool(selected),'likes':total}); return
+    if self.path == '/api/social/posts/share' and page_id:
+        pid=int(payload.get('post_id',0))
+        with connect_db() as db:
+            page=_zyra_v558_page_member(db,page_id,user['id'])
+            if not page: self.send_json(403,{'error':'Não administras esta Página.'}); return
+            if not db.execute('SELECT 1 FROM social_posts WHERE id=?',(pid,)).fetchone(): self.send_json(404,{'error':'Publicação não encontrada.'}); return
+            db.execute('INSERT INTO zyra_page_post_shares(post_id,page_id,created_at) VALUES(?,?,?)',(pid,int(page_id),time.time()))
+        self.send_json(200,{'ok':True}); return
+    if self.path == '/api/social/reply' and page_id:
+        pid=int(payload.get('post_id',0)); raw_parent=int(payload.get('comment_id',0)); parent=raw_parent-1000000000 if raw_parent>=1000000000 else raw_parent; body=str(payload.get('text','')).strip()
+        if not body or len(body)>1000: self.send_json(400,{'error':'A resposta deve ter entre 1 e 1000 caracteres.'}); return
+        with connect_db() as db:
+            page=_zyra_v558_page_member(db,page_id,user['id'])
+            if not page: self.send_json(403,{'error':'Não administras esta Página.'}); return
+            if not db.execute('SELECT 1 FROM social_posts WHERE id=?',(pid,)).fetchone(): self.send_json(404,{'error':'Publicação não encontrada.'}); return
+            page_parent=(raw_parent>=1000000000) and bool(db.execute('SELECT 1 FROM zyra_page_post_comments WHERE id=? AND post_id=?',(parent,pid)).fetchone())
+            social_parent=(raw_parent<1000000000) and bool(db.execute('SELECT 1 FROM social_comments WHERE id=? AND post_id=?',(parent,pid)).fetchone())
+            if not page_parent and not social_parent: self.send_json(404,{'error':'Comentário original não encontrado.'}); return
+            cur=db.execute('INSERT INTO zyra_page_post_comments(post_id,page_id,body,parent_comment_id,parent_social_comment_id,created_at) VALUES(?,?,?,?,?,?)',(pid,int(page_id),body,parent if page_parent else None,parent if social_parent else None,time.time()))
+        self.send_json(201,{'ok':True,'comment_id':cur.lastrowid}); return
+    if self.path == '/api/social/comment' and page_id:
+        pid=int(payload.get('post_id',0)); body=str(payload.get('text','')).strip(); parent=payload.get('parent_comment_id')
+        if not body or len(body)>1000: self.send_json(400,{'error':'O comentário deve ter entre 1 e 1000 caracteres.'}); return
+        with connect_db() as db:
+            page=_zyra_v558_page_member(db,page_id,user['id'])
+            if not page: self.send_json(403,{'error':'Não administras esta Página.'}); return
+            if not db.execute('SELECT 1 FROM social_posts WHERE id=?',(pid,)).fetchone(): self.send_json(404,{'error':'Publicação não encontrada.'}); return
+            if parent and not db.execute('SELECT 1 FROM zyra_page_post_comments WHERE id=? AND post_id=?',(int(parent),pid)).fetchone():
+                self.send_json(400,{'error':'Comentário original não encontrado.'}); return
+            cur=db.execute('INSERT INTO zyra_page_post_comments(post_id,page_id,body,parent_comment_id,created_at) VALUES(?,?,?,?,?)',(pid,int(page_id),body,int(parent) if parent else None,time.time()))
+        self.send_json(201,{'ok':True,'comment_id':cur.lastrowid,'name':page['name']}); return
+    # Endpoints pessoais continuam a executar exatamente a implementação anterior.
+    self.rfile=_zyra_io.BytesIO(raw)
+    return _ZYRA_V558_POST_PREVIOUS(self)
+ZYRAHandler.do_POST=_zyra_v558_post
+
+# Limites reais de imagem das Páginas: validação de conteúdo Base64 no servidor.
+def _zyra_v558_validate_page_image(value, max_bytes, label):
+    if not value: return
+    import re as _re
+    m=_re.match(r'^data:(image/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$',value)
+    if not m: raise ValueError(f'{label}: usa JPG, PNG ou WebP válido.')
+    try: raw=_zyra_base64.b64decode(m.group(2),validate=True)
+    except Exception: raise ValueError(f'{label}: imagem Base64 inválida.')
+    if len(raw)>max_bytes: raise ValueError(f'{label}: máximo de {max_bytes//(1024*1024)} MB.')
+
+_ZYRA_V558_PAGE_POST_PREVIOUS=ZYRAHandler.do_POST
+def _zyra_v558_page_image_post(self):
+    if self.path not in ('/api/social/pages/create','/api/social/pages/update'):
+        return _ZYRA_V558_PAGE_POST_PREVIOUS(self)
+    user=self.current_user()
+    if not user:
+        self.send_json(401,{'error':'Inicia sessão para continuar.'}); return
+    try:
+        raw=self.rfile.read(int(self.headers.get('Content-Length','0')))
+        payload=json.loads(raw.decode('utf-8'))
+        _zyra_v558_validate_page_image(str(payload.get('avatar','')),5*1024*1024,'Fotografia de perfil')
+        _zyra_v558_validate_page_image(str(payload.get('cover','')),2*1024*1024,'Fotografia de capa')
+    except Exception as e:
+        self.send_json(400,{'error':str(e)}); return
+    self.rfile=_zyra_io.BytesIO(raw)
+    return _ZYRA_V558_PAGE_POST_PREVIOUS(self)
+ZYRAHandler.do_POST=_zyra_v558_page_image_post
+
+# Aumenta os campos de armazenamento sem alterar os dados existentes.
+# A UI mantém a criação/edição de Página já existente e apenas atualiza os limites.
+HTML = HTML.replace('readImage(\'zPageAvatar52352\',1*1024*1024)', 'readImage(\'zPageAvatar52352\',5*1024*1024)')
+HTML = HTML.replace('readImage(\'zPageCover52352\',2*1024*1024)', 'readImage(\'zPageCover52352\',2*1024*1024)')
+HTML = HTML.replace("const file=input.files[0],limit=kind==='avatar'?5*1024*1024:2*1024*1024;", "const file=input.files[0],limit=kind==='avatar'?5*1024*1024:2*1024*1024;")
+HTML = HTML.replace('ter até 1 MB.', 'ter até 5 MB.')
+HTML = HTML.replace("avatar:String(payload.get('avatar',''))[:1500000]", "avatar:String(payload.get('avatar',''))[:7500000]")
+HTML = HTML.replace("'avatar':str(payload.get('avatar',''))[:7500000]", "'avatar':str(payload.get('avatar',''))[:7500000]")
+
+_ZYRA_V558_UI = r"""
+<style id="zyra-v52358-identity-style">
+.zyra-identity-switch{display:flex;align-items:center;gap:9px;margin:10px 0 12px;padding:9px 11px;border:1px solid #60317a;border-radius:16px;background:linear-gradient(110deg,#241331,#171020)}
+.zyra-identity-switch .zyra-identity-face{width:37px;height:37px;flex:0 0 37px;border-radius:50%;overflow:hidden;display:grid;place-items:center;background:linear-gradient(135deg,#7d20ff,#e52bc5);font-weight:800}
+.zyra-identity-face img{width:100%;height:100%;object-fit:cover}.zyra-identity-copy{flex:1;min-width:0}.zyra-identity-copy b{display:block;font-size:13px}.zyra-identity-copy small{display:block;color:#c3afd2;font-size:11px}.zyra-identity-switch select{max-width:48%;min-width:115px;background:#2a1937;color:white;border:1px solid #74428d;border-radius:11px;padding:8px;font-size:12px}
+.zyra-page-post-mark{font-size:10px;color:#d9a5ff;background:#64218a55;border:1px solid #8545a5;border-radius:9px;padding:3px 7px;margin-left:5px}
+body.zyra-light .zyra-identity-switch{background:#fff;border-color:#dfcce9}body.zyra-light .zyra-identity-copy small{color:#725d80}body.zyra-light .zyra-identity-switch select{background:#f4eafa;color:#352044;border-color:#d8bde8}
+</style>
+<script id="zyra-v52358-identity-script">
+(()=>{
+ const $v=id=>document.getElementById(id);
+ let zyraIdentityPages=[],zyraIdentityPageId=Number(localStorage.getItem('zyra_active_page_id')||0)||0;
+ const activePage=()=>zyraIdentityPages.find(p=>Number(p.id)===zyraIdentityPageId)||null;
+ const face=p=>p?.avatar?`<img src="${String(p.avatar).replace(/&/g,'&amp;').replace(/\"/g,'&quot;')}" alt="">`:((p?.name||'P').slice(0,1).toUpperCase());
+ function identityMarkup(){return `<div class="zyra-identity-switch" id="zyraIdentitySwitch"><span class="zyra-identity-face" id="zyraIdentityFace">${face(activePage())}</span><span class="zyra-identity-copy"><b id="zyraIdentityName">${activePage()?.name||currentUser?.name||'Conta pessoal'}</b><small id="zyraIdentityHint">${activePage()?'A utilizar a ZYRA como Página':'A utilizar a tua conta pessoal'}</small></span><select id="zyraIdentitySelect" aria-label="Alternar identidade"><option value="0">Conta pessoal</option>${zyraIdentityPages.map(p=>`<option value="${Number(p.id)}">${String(p.name).replace(/&/g,'&amp;').replace(/</g,'&lt;')}</option>`).join('')}</select></div>`}
+ function renderIdentity(){
+   const home=$v('home');if(!home)return;
+   let sw=$v('zyraIdentityMount');if(!sw){sw=document.createElement('div');sw.id='zyraIdentityMount';const composer=home.querySelector('.composer');if(composer)composer.parentNode.insertBefore(sw,composer);else home.prepend(sw)}
+   sw.innerHTML=identityMarkup();const sel=$v('zyraIdentitySelect');if(sel){sel.value=String(zyraIdentityPageId);sel.onchange=()=>setIdentity(Number(sel.value)||0)}
+   const p=activePage(),av=$v('miniAvatar');if(av){av.innerHTML=face(p||{name:currentUser?.name,avatar:currentUser?.avatar});}
+   const q=$v('quickPostText');if(q)q.placeholder=p?`Publicar como ${p.name}...`:'O que queres partilhar hoje?';
+ }
+ async function loadIdentityPages(){
+   try{const r=await socialRequest('/api/social/pages/mine');zyraIdentityPages=r.pages||[];
+     if(zyraIdentityPageId&&!zyraIdentityPages.some(p=>Number(p.id)===zyraIdentityPageId)){zyraIdentityPageId=0;localStorage.removeItem('zyra_active_page_id')}
+   }catch(e){zyraIdentityPages=[];zyraIdentityPageId=0;localStorage.removeItem('zyra_active_page_id')}
+   renderIdentity();
+ }
+ async function setIdentity(id){
+   if(id&&!zyraIdentityPages.some(p=>Number(p.id)===id)){toast('Não administras esta Página.');return}
+   zyraIdentityPageId=id;if(id)localStorage.setItem('zyra_active_page_id',String(id));else localStorage.removeItem('zyra_active_page_id');
+   renderIdentity();await loadSocialFeed(true);toast(id?'Agora estás a utilizar a ZYRA como Página.':'Voltaste à tua conta pessoal.');
+ }
+ window.zyraActivePageIdentity=activePage;
+ window.zyraSetPageIdentity=setIdentity;
+ window.zyraLoadPageIdentities=loadIdentityPages;
+ // Injecta o contexto apenas nos endpoints de publicação/interação; o servidor valida a associação.
+ const originalRequest=window.socialRequest;
+ if(typeof originalRequest==='function'&&!originalRequest.__zyraIdentityWrapped){
+   const wrapped=function(url,method='GET',data){
+     if(typeof url==='string'&&zyraIdentityPageId&&String(method||'GET').toUpperCase()==='GET'&&url.split('?')[0]==='/api/social/feed')
+       url+=(url.includes('?')?'&':'?')+'acting_page_id='+encodeURIComponent(zyraIdentityPageId);
+     if(data&&typeof data==='object'&&zyraIdentityPageId&&['/api/social/posts','/api/social/loops','/api/social/reaction','/api/social/like','/api/social/comment','/api/social/reply','/api/social/posts/share'].includes(String(url).split('?')[0]))
+       data={...data,page_id:zyraIdentityPageId};
+     return originalRequest.call(this,url,method,data);
+   };
+   wrapped.__zyraIdentityWrapped=true;window.socialRequest=wrapped;
+ }
+ const oldShare=window.sharePost;
+ if(typeof oldShare==='function')window.sharePost=async function(id){
+   if(zyraIdentityPageId){try{await socialRequest('/api/social/posts/share','POST',{post_id:Number(id),page_id:zyraIdentityPageId})}catch(e){toast(e.message||'Não foi possível partilhar como Página.');return}}
+   return oldShare.apply(this,arguments);
+ };
+ const oldCard=window.socialPostCard;
+ if(typeof oldCard==='function')window.socialPostCard=function(p){
+   let h=oldCard(p);
+   if(p?.is_page_post){
+     h=h.replace('</b>','</b><span class="zyra-page-post-mark">Página</span>');
+     h=h.replace(`onclick="viewUserProfile(${Number(p.owner_id)})"`,`onclick="openZYRAPageAdvanced52352(${Number(p.page_id)})"`);
+   }
+   return h;
+ };
+ const oldEnter=window.enterZYRA;
+ if(typeof oldEnter==='function')window.enterZYRA=async function(user){const result=await oldEnter.apply(this,arguments);await loadIdentityPages();return result};
+ document.addEventListener('DOMContentLoaded',()=>{if(window.currentUser?.id)loadIdentityPages()});
+ const oldAuth=window.loadSocialFeed;
+ if(typeof oldAuth==='function'){
+   const originalGo=window.go;
+   if(typeof originalGo==='function')window.go=function(id,el){const r=originalGo.apply(this,arguments);if(id==='home')renderIdentity();return r};
+ }
+ window.addEventListener('zyra:login',loadIdentityPages);
+})();
+</script>
+"""
+HTML = HTML.replace('</body></html>', _ZYRA_V558_UI + '</body></html>', 1)
+HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.58</title>', HTML, count=1)
