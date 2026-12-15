@@ -6997,6 +6997,99 @@ body.zyra-light .zyraIdentityPopover{background:rgba(255,255,255,.98)!important;
 HTML = HTML.replace('</body></html>', _ZYRA_V564_HEADER_IDENTITY + '</body></html>', 1)
 HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.64</title>', HTML, count=1)
 
+
+# ZYRA V5.23.65 — correção pontual: identidade visível, avatar nos dois ecrãs e Z como único Início.
+_ZYRA_V565_FINAL_FIX = r"""
+<style id="zyra-v565-final-fix">
+/* O seletor compacto fica visível apenas quando há Páginas administradas. */
+.topactions .zyraIdentityTab{display:inline-flex!important;visibility:visible!important;opacity:1!important;width:42px!important;height:42px!important;min-width:42px!important;max-width:42px!important;flex:0 0 42px!important;padding:3px!important;border:1px solid #a94be0!important;border-radius:50%!important;background:#251333!important;align-items:center!important;justify-content:center!important;box-shadow:0 0 13px #a52cff30!important}
+.topactions .zyraIdentityTab .zyraIdentityTabFace{display:grid!important;width:34px!important;height:34px!important;border:2px solid #d35aff!important;border-radius:50%!important;overflow:hidden!important}
+.topactions .zyraIdentityTab .zyraIdentityTabFace img{width:100%;height:100%;object-fit:cover}
+.topactions .zyraIdentityTab>span:last-child{display:none!important}
+.zyraIdentityPopover{z-index:999!important;top:calc(env(safe-area-inset-top) + 105px)!important}
+/* O Z inferior é o único atalho Início; remove a casa duplicada da navegação superior. */
+.tabs [data-screen="home"]{display:none!important}
+/* Mantém a fotografia em todos os pontos do próprio perfil. */
+#profileAvatar img,#miniAvatar img{display:block!important;width:100%!important;height:100%!important;object-fit:cover!important;border-radius:50%!important}
+#profileAvatar{padding:0!important;overflow:hidden!important}
+@media(max-width:390px){.topactions{gap:5px!important}.topactions .zyraIdentityTab{width:38px!important;height:38px!important;min-width:38px!important;max-width:38px!important;flex-basis:38px!important}.topactions .zyraIdentityTab .zyraIdentityTabFace{width:31px!important;height:31px!important}}
+</style>
+<script id="zyra-v565-final-fix-script">
+(function(){
+ if(window.__zyraV565FinalFix)return;window.__zyraV565FinalFix=true;
+ const $=id=>document.getElementById(id);
+ const safe=s=>String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ let avatar='',pages=[],active=Number(localStorage.getItem('zyra_active_page_id')||0)||0;
+ function paintAvatar(){
+   const u=window.currentUser||{},src=avatar||u.avatar||window.data?.avatar||'';
+   const initial=safe((u.name||'Z').slice(0,1).toUpperCase());
+   ['miniAvatar','profileAvatar'].forEach(id=>{const el=$(id);if(!el)return;el.innerHTML=src?'<img src="'+safe(src)+'" alt="Fotografia do perfil">':initial;});
+   document.querySelectorAll('.own-note .note-avatar').forEach(el=>{el.innerHTML=src?'<img src="'+safe(src)+'" alt="">':initial});
+   document.querySelectorAll('#profileAvatar img,#miniAvatar img').forEach(im=>im.addEventListener('error',()=>{im.parentElement.textContent=initial},{once:true}));
+ }
+ async function loadAvatar(){
+   const id=Number(window.currentUser?.id||0);if(!id)return;
+   try{
+     // O endpoint da ZYRA usa o parâmetro id (não user_id).
+     const r=await window.socialRequest('/api/social/profile?id='+encodeURIComponent(id));
+     const p=r?.profile||{};
+     avatar=p.avatar||p.photo||p.profile_photo||'';
+     if(avatar){window.currentUser.avatar=avatar;if(window.data)window.data.avatar=avatar;}
+   }catch(e){avatar=window.data?.avatar||window.currentUser?.avatar||'';}
+   paintAvatar();
+ }
+ function ensureTab(){
+   const host=document.querySelector('.topactions');if(!host)return;
+   let tab=host.querySelector('.zyraIdentityTab');
+   if(!pages.length){tab?.remove();return;}
+   if(!tab){tab=document.createElement('button');tab.type='button';tab.className='zyraIdentityTab';tab.setAttribute('aria-label','Alternar entre perfil e Páginas');tab.title='Alternar identidade';host.insertBefore(tab,host.firstChild);tab.addEventListener('click',toggle)}
+   const pg=pages.find(p=>Number(p.id)===active),u=window.currentUser||{};
+   const src=pg?.avatar||(pg? '' : (avatar||u.avatar||''));
+   const label=pg?.name||u.name||'Perfil pessoal';
+   tab.innerHTML='<span class="zyraIdentityTabFace">'+(src?'<img src="'+safe(src)+'" alt="">':safe(label.slice(0,1).toUpperCase()))+'</span>';
+   tab.title='A utilizar '+label;
+ }
+ let pop=null;
+ function toggle(){
+   if(!pop){pop=document.createElement('div');pop.className='zyraIdentityPopover';pop.id='zyraIdentityPopover';document.body.appendChild(pop);document.addEventListener('click',e=>{const t=document.querySelector('.topactions .zyraIdentityTab');if(pop?.classList.contains('open')&&!pop.contains(e.target)&&!t?.contains(e.target))pop.classList.remove('open')});}
+   const u=window.currentUser||{};
+   const choice=(id,name,av,sub)=>'<button type="button" class="zyraIdentityChoice '+(active===id?'selected':'')+'" data-id="'+id+'"><span class="face">'+(av?'<img src="'+safe(av)+'" alt="">':safe((name||'Z').slice(0,1).toUpperCase()))+'</span><span class="detail"><b>'+safe(name)+'</b><small>'+safe(sub)+'</small></span><span class="check">'+(active===id?'✓':'')+'</span></button>';
+   pop.innerHTML='<h3>Alternar identidade</h3><p>Escolhe se queres navegar como perfil pessoal ou como uma Página que administras.</p>'+choice(0,u.name||'Perfil pessoal',avatar||u.avatar||'','Conta pessoal')+pages.map(p=>choice(Number(p.id),p.name,p.avatar||'',p.role==='admin'?'Administras esta Página':'És editor desta Página')).join('');
+   pop.querySelectorAll('[data-id]').forEach(b=>b.addEventListener('click',async()=>{
+     const id=Number(b.dataset.id)||0;
+     try{const result=await window.zyraSetPageIdentity?.(id);if(result===false)return;}catch(e){window.toast?.(e.message||'Não foi possível trocar de identidade.');return;}
+     active=id;localStorage.setItem('zyra_active_page_id',String(id));
+     if(id){const pg=pages.find(p=>Number(p.id)===id);if(pg&&typeof window.openZYRAPageAdvanced52352==='function')await window.openZYRAPageAdvanced52352(id);}
+     else{document.body.classList.remove('zyra-page-open');const detail=$('zyraPageDetail530');if(detail)detail.hidden=true;if(typeof window.go==='function')window.go('profile');}
+     ensureTab();pop?.classList.remove('open');
+   }));
+   pop.classList.toggle('open');
+ }
+ async function loadPages(){
+   if(!window.currentUser?.id){pages=[];ensureTab();return;}
+   try{const r=await window.socialRequest('/api/social/pages/mine');pages=Array.isArray(r.pages)?r.pages:[];}catch(e){pages=[];}
+   if(active&&!pages.some(p=>Number(p.id)===active)){active=0;localStorage.removeItem('zyra_active_page_id');await window.zyraSetPageIdentity?.(0);}
+   ensureTab();
+ }
+ // Sincroniza depois do carregamento e após a função original renderizar o perfil.
+ const oldRender=window.renderProfile;
+ if(typeof oldRender==='function'&&!oldRender.__v565Wrapped){const wrapped=function(){const r=oldRender.apply(this,arguments);setTimeout(paintAvatar,0);setTimeout(loadAvatar,100);return r};wrapped.__v565Wrapped=true;window.renderProfile=wrapped;}
+ const oldGo=window.go;
+ if(typeof oldGo==='function'&&!oldGo.__v565Wrapped){const wrapped=function(id){const r=oldGo.apply(this,arguments);if(id==='profile'||id==='home'){setTimeout(paintAvatar,0);setTimeout(loadAvatar,120)}return r};wrapped.__v565Wrapped=true;window.go=wrapped;}
+ const oldEnter=window.enterZYRA;
+ if(typeof oldEnter==='function'&&!oldEnter.__v565Wrapped){const wrapped=async function(){const r=await oldEnter.apply(this,arguments);await Promise.all([loadPages(),loadAvatar()]);return r};wrapped.__v565Wrapped=true;window.enterZYRA=wrapped;}
+ window.addEventListener('zyra:login',()=>{loadPages();loadAvatar()});
+ document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('.tabs [data-screen="home"]').forEach(x=>x.remove());if(window.currentUser?.id){loadPages();loadAvatar();}});
+ let n=0;const retry=setInterval(()=>{if(window.currentUser?.id){loadPages();loadAvatar();if(++n>=6)clearInterval(retry)}else if(++n>=30)clearInterval(retry)},500);
+ // Corrige a etiqueta de build que antes continuava presa na V5.23.63.
+ document.documentElement.setAttribute('data-zyra-build','5.23.65');
+ const badge=$('dbStatus');if(badge)badge.textContent='ZYRA · V5.23.65';
+})();
+</script>
+"""
+HTML = HTML.replace('</body></html>', _ZYRA_V565_FINAL_FIX + '</body></html>', 1)
+HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.65</title>', HTML, count=1)
+
 if __name__ == "__main__":
     init_db()
     print("\nZYRA V5.23.64 iniciada!")
