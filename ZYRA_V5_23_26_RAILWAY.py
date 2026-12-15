@@ -7185,9 +7185,54 @@ HTML = HTML.replace('</body></html>', _ZYRA_V566_AVATAR_SOURCE + '</body></html>
 HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.66</title>', HTML, count=1)
 
 
+
+# ZYRA V5.23.67 — corrige acesso ao estado lexical real da sessão e sincroniza avatar.
+_ZYRA_V567_AVATAR_LEXICAL_FIX = r"""
+<style id="zyra-v567-avatar-fix-style">
+#miniAvatar,#profileAvatar,#menuAvatar{overflow:hidden!important;padding:0!important}
+#miniAvatar img,#profileAvatar img,#menuAvatar img{display:block!important;width:100%!important;height:100%!important;object-fit:cover!important;border-radius:50%!important}
+</style>
+<script id="zyra-v567-avatar-fix-script">
+(function(){
+ if(window.__zyraV567AvatarFix)return;window.__zyraV567AvatarFix=true;
+ const $=id=>document.getElementById(id);
+ const clean=v=>typeof v==='string'?v.trim():'';
+ // currentUser e data são declarações let globais do código original; não são window.currentUser/window.data.
+ function session(){try{return typeof currentUser!=='undefined'?currentUser:null}catch(e){return null}}
+ function state(){try{return typeof data!=='undefined'?data:null}catch(e){return null}}
+ let confirmed={id:0,name:'',avatar:'',cover:''},pending=null;
+ function initial(){const u=session(),d=state();const name=clean(confirmed.name)||clean(d?.name)||clean(u?.name)||'Utilizador';return name.trim().charAt(0).toLocaleUpperCase('pt-PT')||'?'}
+ function put(el,src){if(!el)return;const old=el.querySelector('img');if(src){if(old&&old.getAttribute('src')===src)return;const im=document.createElement('img');im.alt='Fotografia do perfil';im.src=src;im.decoding='async';im.onerror=()=>{if(im.parentElement===el)el.textContent=initial()};el.replaceChildren(im)}else{el.textContent=initial()}}
+ function paint(){const d=state(),u=session();const src=clean(confirmed.avatar)||clean(d?.avatar)||clean(u?.avatar);put($('miniAvatar'),src);put($('profileAvatar'),src);put($('menuAvatar'),src);document.querySelectorAll('.own-note .note-avatar').forEach(el=>put(el,src));}
+ async function reload(){const u=session();const id=Number(u?.id||u?.user_id||0);if(!id||typeof socialRequest!=='function'){paint();return null;}if(pending)return pending;pending=(async()=>{try{const r=await socialRequest('/api/social/profile?id='+encodeURIComponent(id));const p=r?.profile;if(!p||Number(p.id)!==id)throw new Error('A resposta do perfil não corresponde à sessão atual.');confirmed={id,name:clean(p.name)||clean(u.name),avatar:clean(p.avatar),cover:clean(p.cover)};const d=state();if(d){d.name=confirmed.name;d.avatar=confirmed.avatar;d.cover=confirmed.cover;}if(u){u.name=confirmed.name;u.avatar=confirmed.avatar;}paint();return p;}catch(e){console.warn('ZYRA avatar V5.23.67:',e);paint();return null;}finally{pending=null;}})();return pending;}
+ // Depois do editor original guardar /api/state, atualiza os avatares com o estado real e confirma no servidor.
+ const oldSave=window.saveProfile;
+ if(typeof oldSave==='function'&&!oldSave.__zyra567){const wrapped=async function(){const result=await oldSave.apply(this,arguments);const d=state(),u=session();if(d&&u){u.name=d.name;u.avatar=d.avatar||'';confirmed={id:Number(u.id||0),name:clean(d.name),avatar:clean(d.avatar),cover:clean(d.cover)};paint();}await reload();return result;};wrapped.__zyra567=true;window.saveProfile=wrapped;}
+ const oldUpdate=window.updateProfile;
+ if(typeof oldUpdate==='function'&&!oldUpdate.__zyra567){const wrapped=function(){const result=oldUpdate.apply(this,arguments);paint();return result;};wrapped.__zyra567=true;window.updateProfile=wrapped;}
+ const oldRender=window.renderProfile;
+ if(typeof oldRender==='function'&&!oldRender.__zyra567){const wrapped=async function(){const result=await oldRender.apply(this,arguments);paint();return result;};wrapped.__zyra567=true;window.renderProfile=wrapped;}
+ const oldEnter=window.enterZYRA;
+ if(typeof oldEnter==='function'&&!oldEnter.__zyra567){const wrapped=async function(){const result=await oldEnter.apply(this,arguments);await reload();paint();return result;};wrapped.__zyra567=true;window.enterZYRA=wrapped;}
+ const oldGo=window.go;
+ if(typeof oldGo==='function'&&!oldGo.__zyra567){const wrapped=function(screen){const result=oldGo.apply(this,arguments);if(screen==='home'||screen==='profile')setTimeout(()=>{paint();reload()},0);return result;};wrapped.__zyra567=true;window.go=wrapped;}
+ // Captura também alterações do DOM feitas por renderizadores antigos.
+ let observer=null;function observe(){if(observer||!document.body||typeof MutationObserver==='undefined')return;observer=new MutationObserver(()=>{const d=state(),u=session();if(!u)return;const src=clean(confirmed.avatar)||clean(d?.avatar)||clean(u?.avatar);for(const id of ['miniAvatar','profileAvatar','menuAvatar']){const el=$(id);if(!el)continue;const im=el.querySelector('img');if(src?(!im||im.getAttribute('src')!==src):!!im)paint();}});observer.observe(document.body,{childList:true,subtree:true});}
+ window.zyraRefreshProfileAvatar=reload;
+ document.addEventListener('DOMContentLoaded',()=>{observe();reload();paint()});if(document.readyState!=='loading'){observe();reload();paint()}
+ window.addEventListener('zyra:login',()=>setTimeout(reload,0));
+ let tries=0;const retry=setInterval(()=>{const u=session();if(u?.id){reload();paint();if(++tries>=12)clearInterval(retry)}else if(++tries>=40)clearInterval(retry)},500);
+ const badge=$('dbStatus');if(badge)badge.textContent='ZYRA · V5.23.67';document.documentElement.setAttribute('data-zyra-build','5.23.67');
+})();
+</script>
+"""
+HTML = HTML.replace('</body></html>', _ZYRA_V567_AVATAR_LEXICAL_FIX + '</body></html>', 1)
+HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.67</title>', HTML, count=1)
+
+
 if __name__ == "__main__":
     init_db()
-    print("\nZYRA V5.23.66 iniciada!")
+    print("\nZYRA V5.23.67 iniciada!")
     print("Base de dados:", DB_PATH)
     print(f"Servidor pronto em {HOST}:{PORT}")
     print("Recuperação de palavra-passe: configura SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, SMTP_FROM e ZYRA_PUBLIC_URL no Railway.")
