@@ -7271,9 +7271,215 @@ HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.68</title
 
 
 
+# ZYRA V5.23.69 — propriedade segura das Páginas, convites de gestores e seletor corrigido.
+# O proprietário é sempre a autoridade máxima, independentemente de registos antigos em zyra_page_members.
+_ZYRA_V569_SCHEMA_PREVIOUS = init_db
+def _zyra_v569_init_db():
+    _ZYRA_V569_SCHEMA_PREVIOUS()
+    with connect_db() as db:
+        db.executescript("""
+        CREATE TABLE IF NOT EXISTS zyra_page_manager_invites(
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          page_id INTEGER NOT NULL,
+          invited_user_id INTEGER NOT NULL,
+          invited_by_user_id INTEGER NOT NULL,
+          status TEXT NOT NULL DEFAULT 'pending',
+          created_at REAL NOT NULL,
+          responded_at REAL,
+          UNIQUE(page_id,invited_user_id),
+          FOREIGN KEY(page_id) REFERENCES zyra_pages(id) ON DELETE CASCADE,
+          FOREIGN KEY(invited_user_id) REFERENCES auth_users(id) ON DELETE CASCADE,
+          FOREIGN KEY(invited_by_user_id) REFERENCES auth_users(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_zyra_page_invites_user_status
+          ON zyra_page_manager_invites(invited_user_id,status,created_at);
+        """)
+        # Reparação idempotente: o owner recebe sempre a associação admin, sem alterar o owner_id.
+        db.execute("""INSERT OR IGNORE INTO zyra_page_members(page_id,user_id,role,joined_at)
+                      SELECT id,owner_id,'admin',COALESCE(created_at,?) FROM zyra_pages
+                      WHERE owner_id IS NOT NULL""", (time.time(),))
+        db.execute("""UPDATE zyra_page_members SET role='admin'
+                      WHERE EXISTS(SELECT 1 FROM zyra_pages p
+                                   WHERE p.id=zyra_page_members.page_id
+                                     AND p.owner_id=zyra_page_members.user_id)""")
+init_db = _zyra_v569_init_db
+
+# Autoridade canónica: owner_id ou membro editor. O dono nunca perde os privilégios.
+def _zyra_v569_page_access(db, page_id, user_id):
+    return db.execute("""SELECT p.id,p.name,p.avatar,p.cover,p.owner_id,
+        CASE WHEN p.owner_id=? THEN 'owner' ELSE COALESCE(m.role,'editor') END AS role
+        FROM zyra_pages p LEFT JOIN zyra_page_members m
+          ON m.page_id=p.id AND m.user_id=?
+        WHERE p.id=? AND (p.owner_id=? OR m.role IN ('admin','editor'))""",
+        (int(user_id),int(user_id),int(page_id),int(user_id))).fetchone()
+
+_ZYRA_V569_GET_PREVIOUS = ZYRAHandler.do_GET
+def _zyra_v569_get(self):
+    from urllib.parse import urlparse,parse_qs
+    parsed=urlparse(self.path); route=parsed.path; qs=parse_qs(parsed.query)
+    if route in ('/api/social/pages/team','/api/social/pages/invitations'):
+        user=self.current_user()
+        if not user:
+            self.send_json(401,{'error':'Inicia sessão para continuar.'}); return
+        with connect_db() as db:
+            if route.endswith('/invitations'):
+                rows=db.execute("""SELECT i.id,i.page_id,i.created_at,p.name AS page_name,p.avatar AS page_avatar,
+                                  u.name AS invited_by_name
+                                  FROM zyra_page_manager_invites i
+                                  JOIN zyra_pages p ON p.id=i.page_id
+                                  JOIN auth_users u ON u.id=i.invited_by_user_id
+                                  WHERE i.invited_user_id=? AND i.status='pending'
+                                  ORDER BY i.created_at DESC""",(user['id'],)).fetchall()
+                self.send_json(200,{'invitations':[dict(x) for x in rows]}); return
+            page_id=int((qs.get('page_id') or ['0'])[0] or 0)
+            page=db.execute('SELECT id,name,owner_id FROM zyra_pages WHERE id=?',(page_id,)).fetchone()
+            if not page:
+                self.send_json(404,{'error':'Página não encontrada.'}); return
+            if int(page['owner_id']) != int(user['id']):
+                self.send_json(403,{'error':'Só o proprietário pode gerir a equipa desta Página.'}); return
+            members=db.execute("""SELECT m.user_id,m.role,m.joined_at,u.name,u.email,
+                                 CASE WHEN p.owner_id=m.user_id THEN 1 ELSE 0 END AS is_owner
+                                 FROM zyra_page_members m JOIN auth_users u ON u.id=m.user_id
+                                 JOIN zyra_pages p ON p.id=m.page_id
+                                 WHERE m.page_id=? ORDER BY is_owner DESC,m.joined_at ASC""",(page_id,)).fetchall()
+            invites=db.execute("""SELECT i.id,i.invited_user_id,u.name,u.email,i.created_at
+                                 FROM zyra_page_manager_invites i JOIN auth_users u ON u.id=i.invited_user_id
+                                 WHERE i.page_id=? AND i.status='pending' ORDER BY i.created_at DESC""",(page_id,)).fetchall()
+        self.send_json(200,{'page':dict(page),'members':[dict(x) for x in members],'invites':[dict(x) for x in invites]}); return
+    return _ZYRA_V569_GET_PREVIOUS(self)
+ZYRAHandler.do_GET=_zyra_v569_get
+
+_ZYRA_V569_POST_PREVIOUS = ZYRAHandler.do_POST
+def _zyra_v569_post(self):
+    route=self.path.split('?',1)[0]
+    if route in ('/api/social/pages/team/invite','/api/social/pages/team/remove','/api/social/pages/team/leave','/api/social/pages/invitations/respond'):
+        user=self.current_user()
+        if not user:
+            self.send_json(401,{'error':'Inicia sessão para continuar.'}); return
+        try: payload=self.read_json()
+        except Exception as e:
+            self.send_json(400,{'error':str(e)}); return
+        with connect_db() as db:
+            if route.endswith('/invitations/respond'):
+                invite_id=int(payload.get('invite_id',0)); decision=str(payload.get('decision','')).lower()
+                invite=db.execute("SELECT * FROM zyra_page_manager_invites WHERE id=? AND invited_user_id=? AND status='pending'",(invite_id,user['id'])).fetchone()
+                if not invite:
+                    self.send_json(404,{'error':'Este convite já não está disponível.'}); return
+                if decision=='accept':
+                    page=db.execute('SELECT owner_id FROM zyra_pages WHERE id=?',(invite['page_id'],)).fetchone()
+                    if not page:
+                        db.execute("UPDATE zyra_page_manager_invites SET status='cancelled',responded_at=? WHERE id=?",(time.time(),invite_id))
+                        self.send_json(404,{'error':'A Página já não existe.'}); return
+                    if int(page['owner_id'])==int(user['id']):
+                        db.execute("UPDATE zyra_page_manager_invites SET status='accepted',responded_at=? WHERE id=?",(time.time(),invite_id))
+                    else:
+                        db.execute("INSERT INTO zyra_page_members(page_id,user_id,role,joined_at) VALUES(?,?, 'editor',?) ON CONFLICT(page_id,user_id) DO UPDATE SET role=CASE WHEN zyra_page_members.role='admin' THEN 'admin' ELSE 'editor' END",(invite['page_id'],user['id'],time.time()))
+                        db.execute("UPDATE zyra_page_manager_invites SET status='accepted',responded_at=? WHERE id=?",(time.time(),invite_id))
+                    self.send_json(200,{'ok':True,'accepted':True,'page_id':int(invite['page_id'])}); return
+                if decision=='decline':
+                    db.execute("UPDATE zyra_page_manager_invites SET status='declined',responded_at=? WHERE id=?",(time.time(),invite_id))
+                    self.send_json(200,{'ok':True,'accepted':False}); return
+                self.send_json(400,{'error':'Escolha aceitar ou recusar o convite.'}); return
+
+            page_id=int(payload.get('page_id',0)); page=db.execute('SELECT id,owner_id,name FROM zyra_pages WHERE id=?',(page_id,)).fetchone()
+            if not page:
+                self.send_json(404,{'error':'Página não encontrada.'}); return
+            # Convites e remoções são exclusivos do proprietário, nunca de editores.
+            if int(page['owner_id']) != int(user['id']):
+                self.send_json(403,{'error':'Só o proprietário pode convidar ou remover gestores.'}); return
+            if route.endswith('/invite'):
+                email=str(payload.get('email','')).strip().lower()
+                if not email or len(email)>254 or '@' not in email:
+                    self.send_json(400,{'error':'Indica o e-mail da conta que queres convidar.'}); return
+                target=db.execute('SELECT id,name,email FROM auth_users WHERE email=? COLLATE NOCASE',(email,)).fetchone()
+                if not target:
+                    self.send_json(404,{'error':'Não existe uma conta ZYRA com esse e-mail.'}); return
+                if int(target['id'])==int(user['id']):
+                    self.send_json(400,{'error':'Já és o proprietário desta Página.'}); return
+                existing=db.execute('SELECT role FROM zyra_page_members WHERE page_id=? AND user_id=?',(page_id,target['id'])).fetchone()
+                if existing:
+                    self.send_json(409,{'error':'Esta pessoa já faz parte da equipa da Página.'}); return
+                old=db.execute("SELECT id,status FROM zyra_page_manager_invites WHERE page_id=? AND invited_user_id=?",(page_id,target['id'])).fetchone()
+                if old and old['status']=='pending':
+                    self.send_json(409,{'error':'Já existe um convite pendente para esta pessoa.'}); return
+                if old:
+                    db.execute("UPDATE zyra_page_manager_invites SET invited_by_user_id=?,status='pending',created_at=?,responded_at=NULL WHERE id=?",(user['id'],time.time(),old['id']))
+                    invite_id=int(old['id'])
+                else:
+                    cur=db.execute("INSERT INTO zyra_page_manager_invites(page_id,invited_user_id,invited_by_user_id,status,created_at) VALUES(?,?,?,'pending',?)",(page_id,target['id'],user['id'],time.time()))
+                    invite_id=int(cur.lastrowid)
+                self.send_json(201,{'ok':True,'invite_id':invite_id,'user_name':target['name'],'page_name':page['name']}); return
+            if route.endswith('/remove'):
+                target_id=int(payload.get('user_id',0))
+                if target_id==int(page['owner_id']):
+                    self.send_json(403,{'error':'O proprietário não pode ser removido da própria Página.'}); return
+                member=db.execute('SELECT role FROM zyra_page_members WHERE page_id=? AND user_id=?',(page_id,target_id)).fetchone()
+                if not member:
+                    self.send_json(404,{'error':'Este gestor já não pertence à equipa.'}); return
+                db.execute('DELETE FROM zyra_page_members WHERE page_id=? AND user_id=?',(page_id,target_id))
+                db.execute("UPDATE zyra_page_manager_invites SET status='revoked',responded_at=? WHERE page_id=? AND invited_user_id=? AND status IN ('pending','accepted')",(time.time(),page_id,target_id))
+                self.send_json(200,{'ok':True,'removed_user_id':target_id}); return
+            if route.endswith('/leave'):
+                successor_id=int(payload.get('successor_user_id',0))
+                successor=db.execute('SELECT role FROM zyra_page_members WHERE page_id=? AND user_id=?',(page_id,successor_id)).fetchone()
+                if not successor or successor_id==int(page['owner_id']):
+                    self.send_json(400,{'error':'Escolhe um gestor atual para receber a propriedade antes de saíres.'}); return
+                # Transferência atómica: a Página nunca fica sem proprietário.
+                db.execute('UPDATE zyra_pages SET owner_id=? WHERE id=?',(successor_id,page_id))
+                db.execute("UPDATE zyra_page_members SET role='admin' WHERE page_id=? AND user_id=?",(page_id,successor_id))
+                db.execute('DELETE FROM zyra_page_members WHERE page_id=? AND user_id=?',(page_id,user['id']))
+                self.send_json(200,{'ok':True,'new_owner_id':successor_id,'left_page':True}); return
+    return _ZYRA_V569_POST_PREVIOUS(self)
+ZYRAHandler.do_POST=_zyra_v569_post
+
+_ZYRA_V569_UI = r"""
+<style id="zyra-v569-team-style">
+.zyra-team-panel{margin:12px 0;padding:14px;border:1px solid #67407b;border-radius:17px;background:linear-gradient(145deg,#21132e,#150d1e)}
+.zyra-team-panel h3{margin:0 0 8px}.zyra-team-row{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid #493052}.zyra-team-row:last-child{border-bottom:0}.zyra-team-row .info{flex:1;min-width:0}.zyra-team-row small{display:block;color:#c6b1d4}.zyra-team-row button{border:1px solid #78458f;background:#321b42;border-radius:10px;padding:8px 10px}.zyra-team-invite{display:flex;gap:7px;margin:10px 0}.zyra-team-invite input{flex:1;min-width:0;background:#100a18;color:white;border:1px solid #624071;border-radius:11px;padding:10px}.zyra-team-invite button,.zyra-invite-action{background:linear-gradient(100deg,#801bff,#e52ac5)!important;color:#fff;border:0!important;border-radius:11px;padding:10px 12px}.zyra-invite-card{padding:11px;border:1px solid #644079;border-radius:13px;margin:8px 0;background:#21142d}.zyra-invite-card .actions{margin-top:8px}
+</style>
+<script id="zyra-v569-team-script">
+(function(){
+ if(window.__zyraV569Team)return;window.__zyraV569Team=true;
+ const $=id=>document.getElementById(id),esc=s=>String(s??'').replace(/[&<>\"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',"'":'&#39;'}[c]));
+ function toast(s){if(typeof window.toast==='function')window.toast(s);else alert(s)}
+ async function req(path,method='GET',data){return await window.socialRequest(path,method,data)}
+ function user(){try{return typeof currentUser!=='undefined'?currentUser:(window.currentUser||null)}catch(e){return window.currentUser||null}}
+ let managedPages=[],active=Number(localStorage.getItem('zyra_active_page_id')||0)||0;
+ async function fetchManaged(){try{const r=await req('/api/social/pages/mine');managedPages=Array.isArray(r.pages)?r.pages:[]}catch(e){managedPages=[]}return managedPages}
+ // Substitui todos os setters antigos que consultavam variáveis privadas diferentes entre scripts.
+ window.zyraSetPageIdentity=async function(id){id=Number(id)||0;await fetchManaged();if(id&&!managedPages.some(p=>Number(p.id)===id)){toast('Esta conta não é proprietária nem gestora desta Página.');return false}
+   active=id;if(id)localStorage.setItem('zyra_active_page_id',String(id));else localStorage.removeItem('zyra_active_page_id');
+   if(typeof window.loadSocialFeed==='function')await window.loadSocialFeed(true);
+   document.dispatchEvent(new CustomEvent('zyra:identity-changed',{detail:{page_id:id}}));return true;};
+ window.zyraActivePageIdentity=()=>managedPages.find(p=>Number(p.id)===active)||null;
+ // A associação do proprietário é reparada pelo servidor e a lista de /mine inclui owner_id.
+ async function teamPanel(pageId){const detail=$('zyraPageDetail530');if(!detail)return;let panel=$('zyraV569TeamPanel');if(!panel){panel=document.createElement('section');panel.id='zyraV569TeamPanel';panel.className='zyra-team-panel';detail.appendChild(panel)}panel.innerHTML='<h3>Equipa da Página</h3><p class="small">Apenas o proprietário pode convidar ou remover gestores. Os gestores não podem remover o proprietário nem alterar a propriedade da Página.</p><div class="zyra-team-invite"><input id="zyraV569InviteEmail" type="email" placeholder="E-mail da conta ZYRA"><button id="zyraV569SendInvite">Convidar</button></div><div id="zyraV569TeamRows" class="small">A carregar equipa…</div>';
+   const input=$('zyraV569InviteEmail'),send=$('zyraV569SendInvite'),rows=$('zyraV569TeamRows');
+   async function refresh(){try{const r=await req('/api/social/pages/team?page_id='+encodeURIComponent(pageId));let html=(r.members||[]).map(m=>'<div class="zyra-team-row"><div class="info"><b>'+esc(m.name)+'</b><small>'+esc(m.email)+' · '+(m.is_owner?'Proprietário':'Gestor')+'</small></div>'+(m.is_owner?'<b>👑 Dono</b>':'<button data-remove-manager="'+Number(m.user_id)+'">Remover</button>')+'</div>').join('');html+=(r.invites||[]).map(i=>'<div class="zyra-team-row"><div class="info"><b>'+esc(i.name)+'</b><small>'+esc(i.email)+' · Convite pendente</small></div><small>Pendente</small></div>').join('');const managers=(r.members||[]).filter(m=>!m.is_owner);if(managers.length)html+='<div class="zyra-team-invite\><select id="zyraV569Successor" style="flex:1;min-width:0;background:#100a18;color:white;border:1px solid #624071;border-radius:11px;padding:10px">'+managers.map(m=>'<option value="'+Number(m.user_id)+'">'+esc(m.name)+' — novo proprietário</option>').join('')+'</select><button id="zyraV569Transfer">Transferir e sair</button></div>';rows.innerHTML=(html||'Ainda não existem outros gestores.')+(managers.length?'':'<p class="small">Para saíres da Página, primeiro convida um gestor e transfere-lhe a propriedade.</p>');rows.querySelectorAll('[data-remove-manager]').forEach(b=>b.onclick=async()=>{if(!confirm('Remover esta pessoa da equipa da Página?'))return;try{await req('/api/social/pages/team/remove','POST',{page_id:pageId,user_id:Number(b.dataset.removeManager)});toast('Gestor removido.');refresh()}catch(e){toast(e.message||'Não foi possível remover.')}});const transfer=$('zyraV569Transfer');if(transfer)transfer.onclick=async()=>{const successor=Number($('zyraV569Successor')?.value||0);if(!successor||!confirm('Transferir a propriedade desta Página e sair da equipa? Esta ação não pode ser desfeita.'))return;try{await req('/api/social/pages/team/leave','POST',{page_id:pageId,successor_user_id:successor});localStorage.removeItem('zyra_active_page_id');toast('Propriedade transferida. Já não és gestor desta Página.');await fetchManaged();if(typeof window.go==='function')window.go('home')}catch(e){toast(e.message||'Não foi possível transferir a propriedade.')}}}catch(e){rows.textContent=e.message||'Não foi possível carregar a equipa.'}}
+   send.onclick=async()=>{const email=(input.value||'').trim();if(!email){toast('Escreve o e-mail da pessoa que queres convidar.');return}send.disabled=true;try{const r=await req('/api/social/pages/team/invite','POST',{page_id:pageId,email});input.value='';toast('Convite enviado para '+(r.user_name||email)+'.');await refresh()}catch(e){toast(e.message||'Não foi possível enviar o convite.')}finally{send.disabled=false}};
+   await refresh();}
+ window.zyraOpenPageTeam=teamPanel;
+ // Acrescenta gestão da equipa apenas quando o utilizador é o proprietário.
+ const oldOpen=window.openZYRAPageAdvanced52352;
+ if(typeof oldOpen==='function'&&!oldOpen.__v569){const wrapped=async function(id){const r=await oldOpen.apply(this,arguments);try{const pages=await fetchManaged(),p=pages.find(x=>Number(x.id)===Number(id));if(p&&p.role==='admin'){const actions=$('zyraPageDetail530')?.querySelector('.zyra-page-actions');if(actions&&!$('zyraV569TeamButton')){const b=document.createElement('button');b.id='zyraV569TeamButton';b.type='button';b.textContent='♙ Gerir equipa';b.onclick=()=>teamPanel(Number(id));actions.appendChild(b)}}}catch(e){}return r};wrapped.__v569=true;window.openZYRAPageAdvanced52352=wrapped}
+ // Convites recebidos: painel aparece na área Páginas, com aceitar/recusar.
+ async function loadInvites(){const host=$('zyraPagesDirectory530');if(!host)return;let box=$('zyraV569ReceivedInvites');if(!box){box=document.createElement('div');box.id='zyraV569ReceivedInvites';box.className='card';host.insertBefore(box,host.firstChild)}try{const r=await req('/api/social/pages/invitations');const list=r.invitations||[];box.innerHTML='<h3>Convites para gerir Páginas</h3>'+(list.length?list.map(i=>'<div class="zyra-invite-card"><b>'+esc(i.page_name)+'</b><p class="small">Foste convidado por '+esc(i.invited_by_name)+' para gerir esta Página.</p><div class="actions"><button class="zyra-invite-action" data-invite-accept="'+Number(i.id)+'">Aceitar</button><button data-invite-decline="'+Number(i.id)+'">Recusar</button></div></div>').join(''):'<p class="small">Não tens convites pendentes.</p>');box.querySelectorAll('[data-invite-accept],[data-invite-decline]').forEach(b=>b.onclick=async()=>{const accept=b.hasAttribute('data-invite-accept'),id=Number(b.dataset.inviteAccept||b.dataset.inviteDecline);try{const out=await req('/api/social/pages/invitations/respond','POST',{invite_id:id,decision:accept?'accept':'decline'});toast(accept?'Convite aceite. Já podes utilizar esta Página.':'Convite recusado.');await loadInvites();await fetchManaged()}catch(e){toast(e.message||'Não foi possível responder ao convite.')}})}catch(e){box.innerHTML='<h3>Convites para gerir Páginas</h3><p class="small">Não foi possível carregar os convites.</p>'}}
+ const oldLoad=window.loadZYRAPages530;if(typeof oldLoad==='function'&&!oldLoad.__v569){const wrapped=async function(){const r=await oldLoad.apply(this,arguments);await loadInvites();return r};wrapped.__v569=true;window.loadZYRAPages530=wrapped}
+ // Atualiza o contexto de identidade no feed sem depender das variáveis lexicais antigas.
+ const oldRequest=window.socialRequest;if(typeof oldRequest==='function'&&!oldRequest.__v569){const wrapped=function(path,method='GET',data){const clean=String(path||'').split('?')[0],m=String(method||'GET').toUpperCase();if(active&&m==='GET'&&clean==='/api/social/feed'){path+='?acting_page_id='+encodeURIComponent(active)}if(active&&m!=='GET'&&['/api/social/posts','/api/social/loops','/api/social/reaction','/api/social/like','/api/social/comment','/api/social/reply','/api/social/posts/share'].includes(clean)){data={...(data||{}),page_id:active}}return oldRequest.call(this,path,method,data)};wrapped.__v569=true;window.socialRequest=wrapped}
+ async function boot(){await fetchManaged();active=Number(localStorage.getItem('zyra_active_page_id')||0)||0;if(active&&!managedPages.some(p=>Number(p.id)===active)){active=0;localStorage.removeItem('zyra_active_page_id')} }
+ document.addEventListener('DOMContentLoaded',boot);if(document.readyState!=='loading')boot();window.addEventListener('zyra:login',()=>setTimeout(boot,80));window.zyraRefreshPageTeam=fetchManaged;
+})();
+</script>
+"""
+HTML = HTML.replace('</body></html>', _ZYRA_V569_UI + '</body></html>', 1)
+HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.69</title>', HTML, count=1)
+
+
+
 if __name__ == "__main__":
     init_db()
-    print("\nZYRA V5.23.68 iniciada!")
+    print("\nZYRA V5.23.69 iniciada!")
     print("Base de dados:", DB_PATH)
     print(f"Servidor pronto em {HOST}:{PORT}")
     print("Recuperação de palavra-passe: configura SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, SMTP_FROM e ZYRA_PUBLIC_URL no Railway.")
