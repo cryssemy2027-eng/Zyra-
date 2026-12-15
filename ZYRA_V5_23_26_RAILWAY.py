@@ -7090,9 +7090,104 @@ _ZYRA_V565_FINAL_FIX = r"""
 HTML = HTML.replace('</body></html>', _ZYRA_V565_FINAL_FIX + '</body></html>', 1)
 HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.65</title>', HTML, count=1)
 
+
+
+# ZYRA V5.23.66 — fonte única e autoritativa para nome e fotografia do perfil.
+_ZYRA_V566_AVATAR_SOURCE = r"""
+<style id="zyra-v566-avatar-source-style">
+#miniAvatar,#profileAvatar{overflow:hidden!important;padding:0!important}
+#miniAvatar img,#profileAvatar img,.own-note .note-avatar img{display:block!important;width:100%!important;height:100%!important;object-fit:cover!important;border-radius:50%!important}
+</style>
+<script id="zyra-v566-avatar-source-script">
+(function(){
+ if(window.__zyraV566AvatarSource)return;window.__zyraV566AvatarSource=true;
+ const $=id=>document.getElementById(id);
+ let authoritative={id:0,name:'',avatar:''},loading=null,observer=null;
+ const clean=v=>typeof v==='string'?v.trim():'';
+ function initials(){const n=clean(authoritative.name||window.currentUser?.name||window.data?.name);return n?n.slice(0,1).toLocaleUpperCase('pt-PT'):'?';}
+ function makeFace(el){
+   if(!el)return;
+   const src=clean(authoritative.avatar);
+   if(src){
+     const current=el.querySelector('img');
+     if(current&&current.getAttribute('src')===src)return;
+     const img=document.createElement('img');img.alt='Fotografia do perfil';img.src=src;img.decoding='async';
+     img.onerror=()=>{if(img.parentElement===el)el.textContent=initials()};
+     el.replaceChildren(img);
+   }else if(el.querySelector('img')||el.textContent!==initials())el.textContent=initials();
+ }
+ function paint(){
+   if(!authoritative.id)return;
+   makeFace($('miniAvatar'));makeFace($('profileAvatar'));
+   document.querySelectorAll('.own-note .note-avatar').forEach(makeFace);
+   // O avatar do compositor e o do perfil devem representar a mesma conta autenticada.
+ }
+ async function refresh(force=false){
+   const id=Number(window.currentUser?.id||window.currentUser?.user_id||0);
+   if(!id)return null;
+   if(loading&&!force)return loading;
+   loading=(async()=>{
+     try{
+       // Este endpoint exige o parâmetro id e devolve o nome/fotografia do estado do perfil.
+       const result=await window.socialRequest('/api/social/profile?id='+encodeURIComponent(id));
+       const p=result?.profile;
+       if(!p||Number(p.id)!==id)throw new Error('Resposta de perfil inválida.');
+       authoritative={id,name:clean(p.name)||clean(window.currentUser?.name),avatar:clean(p.avatar)};
+       if(window.currentUser){window.currentUser.name=authoritative.name;window.currentUser.avatar=authoritative.avatar;}
+       if(window.data){window.data.name=authoritative.name;window.data.avatar=authoritative.avatar;}
+       paint();return p;
+     }catch(err){
+       // Em falha de rede, não substitui a fotografia confirmada por uma inicial antiga.
+       if(!authoritative.id){authoritative={id,name:clean(window.currentUser?.name)||clean(window.data?.name),avatar:clean(window.currentUser?.avatar)||clean(window.data?.avatar)};paint();}
+       console.warn('Sincronização do avatar ZYRA:',err.message);return null;
+     }finally{loading=null;}
+   })();
+   return loading;
+ }
+ function startObserver(){
+   if(observer||!document.body)return;
+   observer=new MutationObserver(()=>{
+     if(!authoritative.id)return;
+     const mini=$('miniAvatar'),profile=$('profileAvatar');
+     const valid=el=>!el|| (authoritative.avatar?el.querySelector('img')?.getAttribute('src')===authoritative.avatar:el.textContent===initials());
+     if(!valid(mini)||!valid(profile))paint();
+   });
+   observer.observe(document.body,{childList:true,subtree:true});
+ }
+ const originalRender=window.renderProfile;
+ if(typeof originalRender==='function'&&!originalRender.__v566Avatar){
+   const wrapped=function(){const result=originalRender.apply(this,arguments);setTimeout(paint,0);setTimeout(()=>refresh(true),80);return result;};
+   wrapped.__v566Avatar=true;window.renderProfile=wrapped;
+ }
+ const originalGo=window.go;
+ if(typeof originalGo==='function'&&!originalGo.__v566Avatar){
+   const wrapped=function(screen){const result=originalGo.apply(this,arguments);if(screen==='home'||screen==='profile')setTimeout(()=>{paint();refresh(true)},80);return result;};
+   wrapped.__v566Avatar=true;window.go=wrapped;
+ }
+ const originalEnter=window.enterZYRA;
+ if(typeof originalEnter==='function'&&!originalEnter.__v566Avatar){
+   const wrapped=async function(){const result=await originalEnter.apply(this,arguments);await refresh(true);return result;};
+   wrapped.__v566Avatar=true;window.enterZYRA=wrapped;
+ }
+ window.zyraRefreshProfileAvatar=()=>refresh(true);
+ window.addEventListener('zyra:login',()=>setTimeout(()=>refresh(true),80));
+ document.addEventListener('DOMContentLoaded',()=>{startObserver();refresh(true)});
+ if(document.readyState!=='loading'){startObserver();refresh(true)}
+ let attempts=0;const retry=setInterval(()=>{
+   const id=Number(window.currentUser?.id||window.currentUser?.user_id||0);
+   if(id){refresh(true);if(++attempts>=10)clearInterval(retry);}
+   else if(++attempts>=40)clearInterval(retry);
+ },500);
+})();
+</script>
+"""
+HTML = HTML.replace('</body></html>', _ZYRA_V566_AVATAR_SOURCE + '</body></html>', 1)
+HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.66</title>', HTML, count=1)
+
+
 if __name__ == "__main__":
     init_db()
-    print("\nZYRA V5.23.64 iniciada!")
+    print("\nZYRA V5.23.66 iniciada!")
     print("Base de dados:", DB_PATH)
     print(f"Servidor pronto em {HOST}:{PORT}")
     print("Recuperação de palavra-passe: configura SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, SMTP_FROM e ZYRA_PUBLIC_URL no Railway.")
