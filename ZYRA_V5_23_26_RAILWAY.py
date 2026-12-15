@@ -7230,9 +7230,50 @@ HTML = HTML.replace('</body></html>', _ZYRA_V567_AVATAR_LEXICAL_FIX + '</body></
 HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.67</title>', HTML, count=1)
 
 
+# ZYRA V5.23.68 — alternância de identidade no cartão de perfil do Menu.
+# Inspirado na referência Facebook Lite enviada: botão compacto à direita do cartão.
+_ZYRA_V568_MENU_IDENTITY = r"""
+<style id="zyra-v568-menu-identity-style">
+#menu .zyra-menu-identity-button{width:42px;height:42px;flex:0 0 42px;border:0;border-radius:50%;display:none;align-items:center;justify-content:center;background:#25212d;color:#f7eaff;font-size:22px;font-weight:800;box-shadow:inset 0 0 0 1px #75418c;touch-action:manipulation}
+#menu .zyra-menu-identity-button img{width:32px;height:32px;border-radius:50%;object-fit:cover;border:2px solid #c34bff}
+.zyra-v568-identity-sheet{position:fixed;z-index:150;left:12px;right:12px;top:calc(env(safe-area-inset-top) + 95px);max-width:540px;margin:auto;padding:15px;border:1px solid #8845aa;border-radius:20px;background:linear-gradient(145deg,#241331,#100a19);box-shadow:0 18px 55px #000c;color:#fff;display:none;max-height:70vh;overflow:auto}
+.zyra-v568-identity-sheet.open{display:block}.zyra-v568-identity-sheet h3{margin:0 0 5px;font-size:17px}.zyra-v568-identity-sheet p{margin:0 0 12px;color:#c9b6d7;font-size:12px;line-height:1.45}
+.zyra-v568-identity-option{width:100%;display:flex;align-items:center;gap:11px;text-align:left;padding:10px;margin:7px 0;border:1px solid #4b315c;border-radius:14px;background:#21152d;color:#fff}
+.zyra-v568-identity-option.active{border-color:#d45bff;background:linear-gradient(100deg,#40175c,#281632)}
+.zyra-v568-identity-option .face{width:42px;height:42px;flex:0 0 42px;border-radius:50%;overflow:hidden;display:grid;place-items:center;background:linear-gradient(135deg,#8121ff,#e52bc5);font-weight:850}
+.zyra-v568-identity-option .face img{width:100%;height:100%;object-fit:cover}.zyra-v568-identity-option .copy{min-width:0;flex:1}.zyra-v568-identity-option b{display:block;font-size:14px}.zyra-v568-identity-option small{display:block;color:#c7b4d3;font-size:11px;margin-top:2px}.zyra-v568-identity-option .tick{color:#e45cff;font-size:18px}
+body.zyra-light .zyra-v568-identity-sheet{background:#fff;color:#241331;border-color:#ddc2ea}body.zyra-light .zyra-v568-identity-sheet p,body.zyra-light .zyra-v568-identity-option small{color:#705c7b}body.zyra-light .zyra-v568-identity-option{background:#f7f0fa;color:#241331;border-color:#e3d2eb}body.zyra-light .zyra-v568-identity-option.active{background:#f0ddfa;border-color:#a54bc8}
+</style>
+<script id="zyra-v568-menu-identity-script">
+(function(){
+ if(window.__zyraV568MenuIdentity)return;window.__zyraV568MenuIdentity=true;
+ const $=id=>document.getElementById(id),safe=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ function user(){try{return typeof currentUser!=='undefined'?currentUser:(window.currentUser||null)}catch(e){return window.currentUser||null}}
+ function avatarOf(u){return String(u?.avatar||'').trim()}
+ let pages=[],active=Number(localStorage.getItem('zyra_active_page_id')||0)||0,button=null,sheet=null;
+ function profileCard(){return document.querySelector('#menu > .card[onclick*="profile"]')}
+ function close(){sheet?.classList.remove('open')}
+ function option(id,name,avatar,sub,isActive){return '<button type="button" class="zyra-v568-identity-option '+(isActive?'active':'')+'" data-identity-id="'+id+'"><span class="face">'+(avatar?'<img src="'+safe(avatar)+'" alt="">':safe((name||'U').trim().charAt(0).toLocaleUpperCase('pt-PT')||'U'))+'</span><span class="copy"><b>'+safe(name)+'</b><small>'+safe(sub)+'</small></span><span class="tick">'+(isActive?'✓':'')+'</span></button>'}
+ function renderSheet(){if(!sheet)return;const u=user()||{},selected=pages.find(p=>Number(p.id)===active);sheet.innerHTML='<h3>Trocar de conta</h3><p>Escolhe se queres utilizar a ZYRA como perfil pessoal ou como uma das tuas Páginas. A tua escolha também define com que identidade vais publicar e interagir no Feed.</p>'+option(0,u.name||'Perfil pessoal',avatarOf(u),'Conta pessoal',!active)+pages.map(p=>option(Number(p.id),p.name,p.avatar||'',p.role==='admin'?'Administras esta Página':'Tens acesso a esta Página',Number(p.id)===active)).join('');sheet.querySelectorAll('[data-identity-id]').forEach(el=>el.addEventListener('click',async()=>{const id=Number(el.dataset.identityId)||0;try{if(typeof window.zyraSetPageIdentity==='function'){const ok=await window.zyraSetPageIdentity(id);if(ok===false)return;}else{throw new Error('A alternância de identidade não está disponível nesta sessão.')}}catch(e){window.toast?.(e.message||'Não foi possível trocar de identidade.');return}active=id;if(id)localStorage.setItem('zyra_active_page_id',String(id));else localStorage.removeItem('zyra_active_page_id');close();if(id){const pg=pages.find(x=>Number(x.id)===id);if(pg&&typeof window.openZYRAPageAdvanced52352==='function')await window.openZYRAPageAdvanced52352(id);else if(typeof window.go==='function')window.go('home')}else{document.body.classList.remove('zyra-page-open');const detail=$('zyraPageDetail530'),directory=$('zyraPagesDirectory530');if(detail)detail.hidden=true;if(directory)directory.hidden=false;if(typeof window.go==='function')window.go('profile')}paintButton();}));}
+ function ensureSheet(){if(sheet)return;sheet=document.createElement('div');sheet.className='zyra-v568-identity-sheet';sheet.id='zyraV568IdentitySheet';document.body.appendChild(sheet);document.addEventListener('click',e=>{if(sheet?.classList.contains('open')&&!sheet.contains(e.target)&&!button?.contains(e.target))close()});}
+ function paintButton(){document.querySelectorAll('.topactions .zyraIdentityTab').forEach(x=>x.remove());const card=profileCard();if(!card)return;const line=card.firstElementChild;if(!line)return;let right=line.querySelector('.zyra-menu-identity-button');if(!right){right=document.createElement('button');right.type='button';right.className='zyra-menu-identity-button';right.setAttribute('aria-label','Trocar entre perfil e Página');right.title='Trocar de conta';right.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();ensureSheet();renderSheet();sheet.classList.toggle('open')});const chevron=line.lastElementChild;if(chevron)line.insertBefore(right,chevron);else line.appendChild(right)}button=right;right.style.display=pages.length?'inline-flex':'none';const pg=pages.find(x=>Number(x.id)===active),u=user()||{},src=pg?.avatar||(pg?'':avatarOf(u)),name=pg?.name||u.name||'Perfil pessoal';right.innerHTML=src?'<img src="'+safe(src)+'" alt="">':'⌄';right.title='A utilizar '+name+' · Tocar para trocar';}
+ async function load(){const u=user(),id=Number(u?.id||u?.user_id||0);if(!id){pages=[];paintButton();return}try{if(typeof socialRequest!=='function')throw new Error('Sessão ainda não pronta');const r=await socialRequest('/api/social/pages/mine');pages=Array.isArray(r?.pages)?r.pages:[]}catch(e){pages=[]}if(active&&!pages.some(p=>Number(p.id)===active)){active=0;localStorage.removeItem('zyra_active_page_id');try{await window.zyraSetPageIdentity?.(0)}catch(e){}}paintButton();}
+ const oldGo=window.go;if(typeof oldGo==='function'&&!oldGo.__v568){const wrapped=function(id){const r=oldGo.apply(this,arguments);if(id==='menu')setTimeout(()=>{load();paintButton()},0);return r};wrapped.__v568=true;window.go=wrapped}
+ const oldEnter=window.enterZYRA;if(typeof oldEnter==='function'&&!oldEnter.__v568){const wrapped=async function(){const r=await oldEnter.apply(this,arguments);await load();return r};wrapped.__v568=true;window.enterZYRA=wrapped}
+ window.addEventListener('zyra:login',()=>setTimeout(load,0));document.addEventListener('DOMContentLoaded',()=>{load();paintButton()});if(document.readyState!=='loading'){load();paintButton()}
+ let tries=0;const timer=setInterval(()=>{if(user()?.id){load();if(++tries>=20)clearInterval(timer)}else if(++tries>=50)clearInterval(timer)},500);
+ window.zyraRefreshMenuIdentity=load;
+})();
+</script>
+"""
+HTML = HTML.replace('</body></html>', _ZYRA_V568_MENU_IDENTITY + '</body></html>', 1)
+HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.68</title>', HTML, count=1)
+
+
+
 if __name__ == "__main__":
     init_db()
-    print("\nZYRA V5.23.67 iniciada!")
+    print("\nZYRA V5.23.68 iniciada!")
     print("Base de dados:", DB_PATH)
     print(f"Servidor pronto em {HOST}:{PORT}")
     print("Recuperação de palavra-passe: configura SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, SMTP_FROM e ZYRA_PUBLIC_URL no Railway.")
