@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ZYRA V5.23.73 — Identidade independente de Página: Feed, SMS, notificações e definições.
+# ZYRA V5.23.75 — SMS, notificações e definições isoladas por identidade de Página.
 # Base V5.15: Grupos, Market, Eventos e Descobrir preservados.
 # Requer apenas Python 3; HTML, CSS e JavaScript estão incorporados.
 # A base de dados ZYRA.db é criada automaticamente na primeira execução.
@@ -8113,12 +8113,127 @@ _ZYRA_V574_UI = r"""
 </script>
 """
 HTML = HTML.replace('</body></html>', _ZYRA_V574_UI + '</body></html>', 1)
-HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.74</title>', HTML, count=1)
+HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.75</title>', HTML, count=1)
+
+
+
+# ============================================================
+# ZYRA V5.23.75 — Ecrãs SMS, notificações e definições isolados
+# quando a identidade ativa é uma Página.
+# ============================================================
+_ZYRA_V575_UI = r"""
+<style id="zyra-v575-page-ui-css">
+.zyra-page-context-head{display:flex;align-items:center;gap:10px;padding:11px 13px;margin:0 0 12px;border:1px solid #69308a;border-radius:15px;background:linear-gradient(110deg,#28123c,#35143b)}
+.zyra-page-context-head .face{width:38px;height:38px;border-radius:50%;overflow:hidden;display:grid;place-items:center;background:linear-gradient(130deg,#8125ff,#ec35c7);font-weight:800;flex:0 0 38px}
+.zyra-page-context-head .face img{width:100%;height:100%;object-fit:cover}
+.zyra-page-context-head small{display:block;color:#d0b7df;font-size:11px;margin-top:2px}
+.zyra-page-chat-row{display:flex;width:100%;align-items:center;gap:11px;padding:12px 8px;background:transparent;color:inherit;border:0;border-bottom:1px solid #382044;text-align:left}
+.zyra-page-chat-row .avatar{flex:0 0 45px}.zyra-page-chat-row .main{min-width:0;flex:1}.zyra-page-chat-row .preview{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#cbb8d8;font-size:12px;margin-top:4px}
+.zyra-page-settings{border:1px solid #633080;border-radius:17px;padding:15px;background:linear-gradient(145deg,#21122e,#160d20)}
+.zyra-page-settings label{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 2px;border-bottom:1px solid #422650}
+.zyra-page-settings label:last-of-type{border-bottom:0}
+.zyra-page-settings select{max-width:145px;background:#100a18;color:#fff;border:1px solid #604071;border-radius:10px;padding:8px}
+</style>
+<script id="zyra-v575-page-context-ui">
+(function(){
+ if(window.__zyraV575)return;window.__zyraV575=true;
+ const active=()=>Number(localStorage.getItem('zyra_active_page_id')||0)||0;
+ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ const $=id=>document.getElementById(id);
+ let pageInfo=null,personalSettingsHTML=null;
+ const originalLoadChats=window.loadChats;
+ const originalLoadNotifications=window.loadNotifications;
+ async function getPage(){
+   const id=active();if(!id){pageInfo=null;return null;}
+   const r=await socialRequest('/api/social/pages/mine');
+   pageInfo=(r.pages||[]).find(p=>Number(p.id)===id)||null;
+   if(!pageInfo)throw new Error('Não tens acesso a esta Página.');
+   return pageInfo;
+ }
+ function contextHead(pg){return '<div class="zyra-page-context-head"><span class="face">'+(pg.avatar?'<img src="'+esc(pg.avatar)+'" alt="">':esc((pg.name||'P').slice(0,1).toUpperCase()))+'</span><span><b>'+esc(pg.name)+'</b><small>Caixa de entrada e atividade da Página</small></span></div>';}
+ // A caixa da Página substitui a lista pessoal; não chama loadChats pessoal.
+ window.loadChats=async function(){
+   const box=$('chatList');if(!box)return;
+   if(!active()){
+     if(typeof originalLoadChats==='function')return originalLoadChats.apply(this,arguments);
+     return;
+   }
+   try{
+     const pg=await getPage();
+     const r=await socialRequest('/api/social/chats');
+     const chats=r.chats||[];
+     box.innerHTML=contextHead(pg)+
+       '<div class="card"><b>Mensagens recebidas pela Página</b><p class="small">As conversas desta caixa pertencem à Página, não ao teu perfil pessoal.</p></div>'+
+       (chats.length?chats.map(c=>'<button class="zyra-page-chat-row" type="button" data-page-chat="'+Number(c.id)+'" data-page-name="'+esc(c.name||'Utilizador')+'"><span class="avatar">'+(c.avatar?'<img src="'+esc(c.avatar)+'" alt="">':esc((c.name||'U').slice(0,1).toUpperCase()))+'</span><span class="main"><b>'+esc(c.name||'Utilizador')+'</b><span class="preview">'+esc(c.last_message||'Nova mensagem')+'</span></span>'+(Number(c.unread||0)?'<span class="badge">'+Number(c.unread)+'</span>':'')+'</button>').join(''):'<div class="empty">Ainda não há mensagens para esta Página. As pessoas precisam de seguir a Página antes de enviar SMS.</div>');
+     box.querySelectorAll('[data-page-chat]').forEach(b=>b.addEventListener('click',()=>window.openChat(Number(b.dataset.pageChat),b.dataset.pageName||'Conversa')));
+     const notes=$('chatNotesRail');if(notes)notes.innerHTML='<div class="small" style="padding:10px">A caixa de mensagens está a funcionar como '+esc(pg.name)+'.</div>';
+     await refreshPageMessageBadge(r);
+     return r;
+   }catch(e){box.innerHTML='<div class="empty">'+esc(e.message||'Não foi possível carregar as mensagens da Página.')+'</div>';throw e;}
+ };
+ // A função original é mantida apenas para restaurar a caixa pessoal.
+ const pageBadge=async r=>{const total=(r?.chats||[]).reduce((n,c)=>n+Number(c.unread||0),0);document.querySelectorAll('[data-screen="messages"] .notify,.navbtn[data-screen="messages"] .notify').forEach(b=>{b.textContent=total>99?'99+':String(total);b.style.display=total?'grid':'none'});};
+ async function refreshPageMessageBadge(r){await pageBadge(r)}
+ const originalOpen=window.openChat;
+ // O openChat V5.23.73 usa refreshMessages; o wrapper socialRequest injeta page_id,
+ // portanto a leitura e o envio passam pela tabela exclusiva da Página.
+ if(typeof originalOpen==='function'){
+   window.openChat=async function(id,name){
+     if(!active())return originalOpen.apply(this,arguments);
+     const target=Number(id);if(!target)return;
+     try{
+       if(window.chatRefreshTimer)clearInterval(window.chatRefreshTimer);
+       window.activeChatId=target;activeChatId=target;
+       go('messages');
+       const list=$('chatList'),thread=$('chatThread');if(list)list.style.display='none';if(thread)thread.style.display='flex';
+       const title=$('chatTitle');if(title)title.textContent=name||'Conversa da Página';
+       const presence=$('chatPresence');if(presence)presence.textContent='A conversar como Página';
+       const avatar=$('chatAvatar');if(avatar&&pageInfo)avatar.innerHTML=pageInfo.avatar?'<img src="'+esc(pageInfo.avatar)+'" alt="">':esc((pageInfo.name||'P').slice(0,1).toUpperCase());
+       await window.refreshMessages(false);
+       window.chatRefreshTimer=setInterval(()=>{if(Number(window.activeChatId)===target&&document.visibilityState==='visible')window.refreshMessages(true)},4000);
+     }catch(e){window.toast?.(e.message||'Não foi possível abrir a conversa da Página.');}
+   };
+ }
+ // A função de notificações renderiza o contentor real #notificationList.
+ window.loadNotifications=async function(){
+   const list=$('notificationList');if(!list)return;
+   if(!active())return originalLoadNotifications?.apply(this,arguments);
+   try{
+     const pg=await getPage();const r=await socialRequest('/api/social/notifications');const items=r.notifications||[];
+     list.innerHTML=contextHead(pg)+(items.length?items.map(n=>'<button type="button" class="notification-item '+(n.read_at?'':'unread')+'" data-page-notification="'+Number(n.id)+'"><span class="notification-icon">'+(n.kind==='follow'?'＋':n.kind==='message'?'💬':n.kind==='comment'?'🗨️':'❤️')+'</span><span class="notification-copy"><b>'+esc(n.actor_name||'ZYRA')+'</b><p>'+esc(n.body||n.preview||'Atividade na Página')+'</p><small>'+esc(n.time_label||'')+'</small></span>'+(n.read_at?'':'<i class="notification-dot"></i>')+'</button>').join(''):'<div class="empty">Ainda não há notificações para esta Página.</div>');
+     list.querySelectorAll('[data-page-notification]').forEach(b=>b.addEventListener('click',async()=>{try{await socialRequest('/api/social/notifications/read','POST',{id:Number(b.dataset.pageNotification)});await window.loadNotifications()}catch(e){window.toast?.(e.message)}}));
+     const mark=document.querySelector('#alerts .miniAction');if(mark){mark.textContent='Marcar tudo como lido';mark.onclick=async()=>{try{await socialRequest('/api/social/notifications/read','POST',{all:true});await window.loadNotifications()}catch(e){window.toast?.(e.message)}}}
+     return r;
+   }catch(e){list.innerHTML='<div class="empty">'+esc(e.message||'Não foi possível carregar as notificações da Página.')+'</div>';}
+ };
+ // Em modo Página, as definições pessoais são substituídas pelas preferências da Página.
+ async function renderPageSettings(){
+   const section=$('settings');if(!section)return;
+   if(!personalSettingsHTML)personalSettingsHTML=section.innerHTML;
+   if(!active()){section.innerHTML=personalSettingsHTML;return;}
+   try{
+     const pg=await getPage();const r=await socialRequest('/api/social/settings');const p=r.preferences||{};
+     section.innerHTML='<h2 class="title">Definições da Página</h2>'+contextHead(pg)+'<div class="zyra-page-settings"><h3>Preferências da Página</h3><p class="small">Estas opções são independentes das definições da tua conta pessoal.</p><label><span>Permitir SMS à Página</span><input id="zyraPageAllowMessages" class="toggle" type="checkbox" '+(p.allow_messages!==false?'checked':'')+'></label><label><span>Notificações da Página</span><input id="zyraPageNotifications" class="toggle" type="checkbox" '+(p.notifications!==false?'checked':'')+'></label><label><span>Quem pode enviar mensagens</span><select id="zyraPageMessagePrivacy"><option value="everyone" '+(p.message_privacy==='everyone'?'selected':'')+'>Todos</option><option value="friends" '+(p.message_privacy==='friends'?'selected':'')+'>Amigos</option><option value="nobody" '+(p.message_privacy==='nobody'?'selected':'')+'>Ninguém</option></select></label><label><span>Tema</span><select id="zyraPageTheme"><option value="dark" '+(p.theme!=='light'?'selected':'')+'>Escuro</option><option value="light" '+(p.theme==='light'?'selected':'')+'>Claro</option></select></label><button id="zyraSavePageSettings" class="primary" style="width:100%;margin-top:14px">Guardar definições da Página</button></div>';
+     $('zyraSavePageSettings')?.addEventListener('click',async()=>{const preferences={allow_messages:$('zyraPageAllowMessages').checked,notifications:$('zyraPageNotifications').checked,message_privacy:$('zyraPageMessagePrivacy').value,theme:$('zyraPageTheme').value};try{await socialRequest('/api/social/settings','POST',{preferences});window.toast?.('Definições da Página guardadas.')}catch(e){window.toast?.(e.message||'Não foi possível guardar.')}});
+   }catch(e){section.innerHTML='<h2 class="title">Definições da Página</h2><div class="empty">'+esc(e.message||'Não foi possível carregar as definições.')+'</div>';}
+ }
+ const oldGo=window.go;
+ if(typeof oldGo==='function')window.go=function(id,el){const result=oldGo.apply(this,arguments);if(id==='settings'&&active())renderPageSettings();return result};
+ // Reaplica os ecrãs certos ao alternar identidade e ao entrar na aplicação.
+ async function syncPageScreens(){if(!active()){if($('settings')&&personalSettingsHTML)$('settings').innerHTML=personalSettingsHTML;return;}if($('messages')?.classList.contains('active'))await window.loadChats();if($('alerts')?.classList.contains('active'))await window.loadNotifications();if($('settings')?.classList.contains('active'))await renderPageSettings();}
+ document.addEventListener('zyra:identity-changed',()=>{pageInfo=null;syncPageScreens().catch(e=>console.warn('Identidade Página:',e))});
+ document.addEventListener('DOMContentLoaded',()=>{if(active())syncPageScreens().catch(e=>console.warn('Identidade Página:',e))});
+ if(active())setTimeout(()=>syncPageScreens().catch(e=>console.warn('Identidade Página:',e)),0);
+})();
+</script>
+"""
+HTML = HTML.replace('</body></html>', _ZYRA_V575_UI + '</body></html>', 1)
+HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.75</title>', HTML, count=1)
 
 
 if __name__ == "__main__":
     init_db()
-    print("\\nZYRA V5.23.74 iniciada!")
+    print("\\nZYRA V5.23.75 iniciada!")
     print("Base de dados:", DB_PATH)
     print(f"Servidor pronto em {HOST}:{PORT}")
     print("A identidade da Página, Feed e Stories está ativa nesta versão.")
