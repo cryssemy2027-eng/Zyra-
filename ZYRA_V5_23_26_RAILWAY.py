@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ZYRA V5.23.71 — Identidade das Páginas no Feed principal.
+# ZYRA V5.23.73 — Identidade independente de Página: Feed, SMS, notificações e definições.
 # Base V5.15: Grupos, Market, Eventos e Descobrir preservados.
 # Requer apenas Python 3; HTML, CSS e JavaScript estão incorporados.
 # A base de dados ZYRA.db é criada automaticamente na primeira execução.
@@ -4351,7 +4351,7 @@ body.zyra-light .zyra-setting{border-color:#e3d4eb;color:#24152f}body.zyra-light
 <script>
 async function loadZYRASettings528(){try{const r=await socialRequest('/api/social/settings');const p=r.preferences||{};const map={zPrefProfile:'profile_visibility',zPrefMessages:'message_privacy',zPrefFriends:'friend_requests',zPrefOnline:'show_online',zPrefTagReview:'tag_review',zPrefNotifications:'notifications',zPrefEmail:'email_notifications',zPrefSaver:'data_saver',zPrefAutoplay:'autoplay',zPrefTheme:'theme',zPrefLanguage:'language'};for(const [id,key] of Object.entries(map)){const el=$(id);if(!el)continue;if(el.type==='checkbox')el.checked=!!p[key];else el.value=p[key]||el.value;} }
 catch(e){toast(e.message||'Não foi possível carregar as definições.')}}
-async function saveZYRASettings528(){const p={profile_visibility:$('zPrefProfile').value,message_privacy:$('zPrefMessages').value,friend_requests:$('zPrefFriends').checked,show_online:$('zPrefOnline').checked,tag_review:$('zPrefTagReview').checked,notifications:$('zPrefNotifications').checked,email_notifications:$('zPrefEmail').checked,data_saver:$('zPrefSaver').checked,autoplay:$('zPrefAutoplay').checked,theme:$('zPrefTheme').value,language:$('zPrefLanguage').value};try{const r=await socialRequest('/api/social/settings','POST',{preferences:p});document.body.classList.toggle('zyra-light',p.theme==='light');if(typeof data==='object'&&data.preferences)data.preferences={...(data.preferences||{}),...p};toast('Definições guardadas na tua conta.');}catch(e){toast(e.message||'Erro ao guardar.')}}
+async function saveZYRASettings528(){const p={profile_visibility:$('zPrefProfile').value,message_privacy:$('zPrefMessages').value,friend_requests:$('zPrefFriends').checked,show_online:$('zPrefOnline').checked,tag_review:$('zPrefTagReview').checked,notifications:$('zPrefNotifications').checked,email_notifications:$('zPrefEmail').checked,data_saver:$('zPrefSaver').checked,autoplay:$('zPrefAutoplay').checked,theme:$('zPrefTheme').value,language:$('zPrefLanguage').value};try{const r=await socialRequest('/api/social/settings','POST',{preferences:p});document.body.classList.toggle('zyra-light',p.theme==='light');if(typeof data==='object'&&data.preferences)data.preferences={...(data.preferences||{}),...p};toast((Number(localStorage.getItem('zyra_active_page_id')||0)?'Definições guardadas na Página.':'Definições guardadas na tua conta.'));}catch(e){toast(e.message||'Erro ao guardar.')}}
 async function changeZYRAPassword528(){const current=$('zCurrentPass').value,newp=$('zNewPass').value;if(!current||!newp){toast('Preenche as duas palavras-passe.');return}try{const r=await socialRequest('/api/social/password','POST',{current_password:current,new_password:newp});toast(r.message||'Palavra-passe alterada.');setTimeout(()=>location.reload(),1200)}catch(e){toast(e.message||'Não foi possível alterar a palavra-passe.')}}
 function exportZYRAData528(){const blob=new Blob([JSON.stringify({account:currentUser,profile:data,exported_at:new Date().toISOString()},null,2)],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='zyra-meus-dados.json';a.click();URL.revokeObjectURL(a.href)}
 async function unblockZYRAUser528(id){try{await socialRequest('/api/social/unblock','POST',{user_id:id});loadZYRABlocked528();toast('Utilizador desbloqueado.')}catch(e){toast(e.message)}}
@@ -6903,6 +6903,9 @@ _ZYRA_V563_FEED_IDENTITY = r"""
  // Keep the original data/API permission checks; only replace the oversized visual selectors.
  const oldLoad=window.zyraLoadPageIdentities;
  window.zyraLoadPageIdentities=async function(){if(typeof oldLoad==='function')await oldLoad.apply(this,arguments);await load();return pages};
+ async function paintPageFace(){const id=active();if(!id)return;try{const r=await socialRequest('/api/social/pages/mine');const pg=(r.pages||[]).find(x=>Number(x.id)===id);if(!pg)return;const face=el=>{if(el)el.innerHTML=pg.avatar?'<img src="'+pg.avatar+'" alt="">':String(pg.name||'P').trim().slice(0,1).toUpperCase()};face(document.querySelector('#home .composer .avatar'));face(document.getElementById('miniAvatar'));const q=document.getElementById('quickPostText');if(q)q.placeholder='Publicar como '+pg.name+'...';const notes=document.querySelector('#chatNotesRail .own-note .note-avatar');if(notes)face(notes);}catch(e){console.warn('Identidade da Página:',e.message)}}
+ const oldChats=window.loadChats;
+ window.loadChats=async function(){const id=active();const result=await oldChats?.apply(this,arguments);if(!id)return result;const box=document.getElementById('chatList');if(box&&!box.querySelector('[data-page-new-chat]')){const panel=document.createElement('div');panel.dataset.pageNewChat='1';panel.className='card';panel.innerHTML='<b>Nova conversa como Página</b><input id="zyraPageChatSearch" class="field" placeholder="Procurar utilizador pelo nome"><div id="zyraPageChatResults"></div>';box.prepend(panel);const input=panel.querySelector('#zyraPageChatSearch'),out=panel.querySelector('#zyraPageChatResults');let timer=null;input.addEventListener('input',()=>{clearTimeout(timer);timer=setTimeout(async()=>{const q=input.value.trim();if(q.length<2){out.innerHTML='';return;}try{const r=await socialRequest('/api/social/users?q='+encodeURIComponent(q));out.innerHTML=(r.users||[]).slice(0,8).map(u=>'<button type="button" class="rowline" data-page-chat-user="'+Number(u.id)+'" style="width:100%;background:none;color:inherit;text-align:left"><b>'+String(u.name||'Utilizador').replace(/[&<>]/g,'')+'</b><span>＋</span></button>').join('')||'<small class="small">Nenhum utilizador encontrado.</small>';out.querySelectorAll('[data-page-chat-user]').forEach(b=>b.onclick=async()=>{const uid=Number(b.dataset.pageChatUser),msg=prompt('Primeira mensagem enviada como Página:');if(!msg||!msg.trim())return;try{await socialRequest('/api/social/messages','POST',{user_id:uid,text:msg.trim()});await window.loadChats();await window.openChat(uid,b.querySelector('b')?.textContent||'Conversa');}catch(e){window.toast?.(e.message||'Não foi possível iniciar a conversa.')}});}catch(e){out.textContent=e.message||'Erro na pesquisa.'}},250)}); }return result;};
  const oldSet=window.zyraSetPageIdentity;
  window.zyraSetPageIdentity=async function(id){id=Number(id)||0;if(id&&!pages.some(p=>Number(p.id)===id)){await load();if(!pages.some(p=>Number(p.id)===id)){window.toast?.('Não tens permissões para gerir esta Página.');return false}}
    if(typeof oldSet==='function')await oldSet.call(this,id);activeId=id;if(id)localStorage.setItem('zyra_active_page_id',String(id));else localStorage.removeItem('zyra_active_page_id');renderTab();return true};
@@ -7821,7 +7824,7 @@ _ZYRA_V572_FINAL_UI = r"""
  window.zyraPageToggleMenu52353=function(){const m=$('zyraPageMenuPanel52353');if(m)m.hidden=!m.hidden;};
  window.openZYRAPageMenuOwner52353=function(){const m=$('zyraPageMenuPanel52353');if(m)m.hidden=false;};
  document.addEventListener('click',ev=>{const menu=ev.target.closest('.zyra-page-menu');if(menu){ev.preventDefault();ev.stopPropagation();ev.stopImmediatePropagation();window.zyraPageToggleMenu52353();}},true);
- async function boot(){await refreshPages();paintIdentity();const id=activeId();if(id&&!pages.some(p=>Number(p.id)===id)){localStorage.removeItem('zyra_active_page_id');paintIdentity();}document.documentElement.setAttribute('data-zyra-build','5.23.72');const badge=$('dbStatus');if(badge)badge.textContent='ZYRA · V5.23.72';}
+ async function boot(){await refreshPages();paintIdentity();const id=activeId();if(id&&!pages.some(p=>Number(p.id)===id)){localStorage.removeItem('zyra_active_page_id');paintIdentity();}document.documentElement.setAttribute('data-zyra-build','5.23.72');const badge=$('dbStatus');if(badge)badge.textContent='ZYRA · V5.23.73';}
  document.addEventListener('DOMContentLoaded',boot);if(document.readyState!=='loading')boot();window.addEventListener('zyra:login',boot);window.addEventListener('zyra:identity-changed',async()=>{await refreshPages();paintIdentity()});
 })();
 </script>
@@ -7829,9 +7832,293 @@ _ZYRA_V572_FINAL_UI = r"""
 HTML = HTML.replace('</body></html>', _ZYRA_V572_FINAL_UI + '</body></html>', 1)
 HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.72</title>', HTML, count=1)
 
+# ============================================================
+# ZYRA V5.23.73 — contexto completo de identidade da Página.
+# SMS, notificações e preferências têm caixas/dados separados por Página.
+# ============================================================
+_ZYRA_V573_ORIG_GET = ZYRAHandler.do_GET
+_ZYRA_V573_ORIG_POST = ZYRAHandler.do_POST
+
+def _zyra_v573_init_db():
+    _zyra_v573_init_db.orig()
+    with connect_db() as db:
+        db.executescript("""
+        CREATE TABLE IF NOT EXISTS zyra_page_notifications(
+          id INTEGER PRIMARY KEY AUTOINCREMENT,page_id INTEGER NOT NULL,actor_id INTEGER,
+          kind TEXT NOT NULL,entity_id INTEGER,body TEXT NOT NULL DEFAULT '',created_at REAL NOT NULL,read_at REAL);
+        CREATE INDEX IF NOT EXISTS idx_zyra_page_notifications ON zyra_page_notifications(page_id,created_at DESC);
+        CREATE TABLE IF NOT EXISTS zyra_page_preferences(
+          page_id INTEGER PRIMARY KEY,preferences_json TEXT NOT NULL DEFAULT '{}',updated_at REAL NOT NULL);
+        CREATE TABLE IF NOT EXISTS zyra_page_direct_messages(
+          id INTEGER PRIMARY KEY AUTOINCREMENT,page_id INTEGER NOT NULL,user_id INTEGER NOT NULL,
+          sender_kind TEXT NOT NULL CHECK(sender_kind IN ('page','user')),sender_user_id INTEGER,
+          body TEXT NOT NULL DEFAULT '',image TEXT NOT NULL DEFAULT '',created_at REAL NOT NULL,read_at REAL);
+        CREATE INDEX IF NOT EXISTS idx_zyra_page_dm ON zyra_page_direct_messages(page_id,user_id,created_at,id);
+        CREATE TRIGGER IF NOT EXISTS zyra_page_notify_follow AFTER INSERT ON zyra_page_follows
+        BEGIN INSERT INTO zyra_page_notifications(page_id,actor_id,kind,entity_id,body,created_at) VALUES(NEW.page_id,NEW.user_id,'follow',NEW.user_id,'Alguém começou a seguir a Página.',NEW.created_at); END;
+        CREATE TRIGGER IF NOT EXISTS zyra_page_notify_like AFTER INSERT ON social_likes
+        WHEN (SELECT page_id FROM social_posts WHERE id=NEW.post_id) IS NOT NULL
+        BEGIN INSERT INTO zyra_page_notifications(page_id,actor_id,kind,entity_id,body,created_at)
+          SELECT page_id,NEW.user_id,'reaction',NEW.post_id,'Alguém reagiu a uma publicação da Página.',NEW.created_at
+          FROM social_posts WHERE id=NEW.post_id AND user_id<>NEW.user_id; END;
+        CREATE TRIGGER IF NOT EXISTS zyra_page_notify_comment AFTER INSERT ON social_comments
+        WHEN (SELECT page_id FROM social_posts WHERE id=NEW.post_id) IS NOT NULL
+        BEGIN INSERT INTO zyra_page_notifications(page_id,actor_id,kind,entity_id,body,created_at)
+          SELECT page_id,NEW.user_id,'comment',NEW.post_id,'Alguém comentou uma publicação da Página.',NEW.created_at
+          FROM social_posts WHERE id=NEW.post_id AND user_id<>NEW.user_id; END;
+        """)
+_zyra_v573_init_db.orig=init_db
+init_db=_zyra_v573_init_db
+
+def _zyra_v573_page_access(db,page_id,user_id):
+    return _zyra_v558_page_member(db,page_id,user_id)
+
+def _zyra_v573_get(self):
+    from urllib.parse import urlparse,parse_qs
+    parsed=urlparse(self.path); route=parsed.path; q=parse_qs(parsed.query)
+    page_id=int((q.get('page_id') or ['0'])[0] or 0)
+    user=self.current_user()
+    if user and page_id and route in ('/api/social/chats','/api/social/messages','/api/social/notifications','/api/social/settings'):
+        with connect_db() as db:
+            page=_zyra_v573_page_access(db,page_id,user['id'])
+            if not page:
+                self.send_json(403,{'error':'Não tens acesso à caixa desta Página.'}); return
+            if route=='/api/social/chats':
+                rows=db.execute("""SELECT m.user_id,u.name,
+                    (SELECT state_json FROM user_states WHERE user_id=u.id) profile_state,
+                    (SELECT CASE WHEN body<>'' THEN body WHEN image<>'' THEN '📷 Fotografia' ELSE '' END FROM zyra_page_direct_messages x WHERE x.page_id=m.page_id AND x.user_id=m.user_id ORDER BY created_at DESC,id DESC LIMIT 1) last_message,
+                    (SELECT created_at FROM zyra_page_direct_messages x WHERE x.page_id=m.page_id AND x.user_id=m.user_id ORDER BY created_at DESC,id DESC LIMIT 1) last_time,
+                    (SELECT COUNT(*) FROM zyra_page_direct_messages x WHERE x.page_id=m.page_id AND x.user_id=m.user_id AND x.sender_kind='user' AND x.read_at IS NULL) unread
+                    FROM zyra_page_direct_messages m JOIN auth_users u ON u.id=m.user_id WHERE m.page_id=?
+                    GROUP BY m.user_id ORDER BY last_time DESC""",(page_id,)).fetchall()
+                chats=[]
+                for row in rows:
+                    item=dict(row)
+                    try:item['avatar']=json.loads(item.pop('profile_state') or '{}').get('avatar','')
+                    except Exception:item['avatar']=''
+                    item['id']=item['user_id'];item['online']=False
+                    item['time_label']=time.strftime('%H:%M',time.localtime(item['last_time'])) if item.get('last_time') else ''
+                    chats.append(item)
+                self.send_json(200,{'chats':chats,'identity':{'type':'page','id':page_id,'name':page['name']}});return
+            if route=='/api/social/messages':
+                target=int((q.get('user_id') or ['0'])[0] or 0)
+                other=db.execute('SELECT id,name FROM auth_users WHERE id=?',(target,)).fetchone()
+                if not other:self.send_json(404,{'error':'Utilizador não encontrado.'});return
+                rows=db.execute("""SELECT id,user_id AS sender_id,user_id AS receiver_id,body,image,created_at,read_at,sender_kind
+                    FROM zyra_page_direct_messages WHERE page_id=? AND user_id=? ORDER BY created_at,id LIMIT 500""",(page_id,target)).fetchall()
+                db.execute("UPDATE zyra_page_direct_messages SET read_at=? WHERE page_id=? AND user_id=? AND sender_kind='user' AND read_at IS NULL",(time.time(),page_id,target))
+                self.send_json(200,{'user':dict(other),'messages':[{**dict(r),'mine':r['sender_kind']=='page','time':time.strftime('%d/%m/%Y %H:%M',time.localtime(r['created_at']))} for r in rows],'identity':{'type':'page','id':page_id,'name':page['name']}});return
+            if route=='/api/social/notifications':
+                rows=db.execute("""SELECT n.*,u.name actor_name,s.state_json actor_state FROM zyra_page_notifications n
+                    LEFT JOIN auth_users u ON u.id=n.actor_id LEFT JOIN user_states s ON s.user_id=n.actor_id
+                    WHERE n.page_id=? ORDER BY n.created_at DESC,n.id DESC LIMIT 100""",(page_id,)).fetchall()
+                items=[]
+                for row in rows:
+                    x=dict(row)
+                    try:x['actor_avatar']=json.loads(x.pop('actor_state') or '{}').get('avatar','')
+                    except Exception:x['actor_avatar']=''
+                    x['preview']=x.get('body','');x['time_label']=time.strftime('%d/%m · %H:%M',time.localtime(x['created_at']));items.append(x)
+                unread=db.execute('SELECT COUNT(*) FROM zyra_page_notifications WHERE page_id=? AND read_at IS NULL',(page_id,)).fetchone()[0]
+                self.send_json(200,{'notifications':items,'unread':unread,'identity':{'type':'page','id':page_id,'name':page['name']}});return
+            if route=='/api/social/settings':
+                row=db.execute('SELECT preferences_json FROM zyra_page_preferences WHERE page_id=?',(page_id,)).fetchone()
+                prefs={'message_privacy':'everyone','notifications':True,'theme':'dark','language':'pt','allow_messages':True}
+                try:prefs.update(json.loads(row['preferences_json'])) if row else None
+                except Exception:pass
+                self.send_json(200,{'preferences':prefs,'identity':{'type':'page','id':page_id,'name':page['name']}});return
+    return _ZYRA_V573_ORIG_GET(self)
+ZYRAHandler.do_GET=_zyra_v573_get
+
+def _zyra_v573_post(self):
+    from urllib.parse import urlparse
+    parsed=urlparse(self.path);route=parsed.path
+    if route in ('/api/social/messages','/api/social/notifications/read','/api/social/settings'):
+        user=self.current_user()
+        if not user:self.send_json(401,{'error':'Inicia sessão para continuar.'});return
+        try:
+            raw=self.rfile.read(int(self.headers.get('Content-Length','0')));payload=json.loads(raw.decode('utf-8') or '{}')
+        except Exception as e:self.send_json(400,{'error':str(e)});return
+        page_id=int(payload.get('page_id') or 0)
+        if page_id:
+            with connect_db() as db:
+                page=_zyra_v573_page_access(db,page_id,user['id'])
+                if not page:self.send_json(403,{'error':'Não tens permissão para agir em nome desta Página.'});return
+                if route=='/api/social/messages':
+                    target=int(payload.get('user_id') or 0);body=str(payload.get('text','')).strip()[:5000];img=str(payload.get('image',''))
+                    if not db.execute('SELECT 1 FROM auth_users WHERE id=?',(target,)).fetchone():self.send_json(404,{'error':'Utilizador não encontrado.'});return
+                    if not body and not img:self.send_json(400,{'error':'Escreve uma mensagem ou escolhe uma imagem.'});return
+                    if img and (not img.startswith('data:image/') or len(img)>8*1024*1024):self.send_json(400,{'error':'Imagem inválida ou demasiado grande.'});return
+                    db.execute("INSERT INTO zyra_page_direct_messages(page_id,user_id,sender_kind,sender_user_id,body,image,created_at) VALUES(?,?,'page',?,?,?,?)",(page_id,target,user['id'],body,img,time.time()))
+                    self.send_json(201,{'ok':True,'page_id':page_id});return
+                if route=='/api/social/notifications/read':
+                    if payload.get('all'):db.execute('UPDATE zyra_page_notifications SET read_at=? WHERE page_id=? AND read_at IS NULL',(time.time(),page_id))
+                    else:db.execute('UPDATE zyra_page_notifications SET read_at=? WHERE id=? AND page_id=?',(time.time(),int(payload.get('id') or 0),page_id))
+                    self.send_json(200,{'ok':True});return
+                if route=='/api/social/settings':
+                    prefs=payload.get('preferences')
+                    if not isinstance(prefs,dict):self.send_json(400,{'error':'Preferências inválidas.'});return
+                    allowed={'message_privacy':('everyone','friends','nobody'),'theme':('dark','light'),'language':('pt','en','fr','es')}
+                    clean={'message_privacy':'everyone','notifications':True,'theme':'dark','language':'pt','allow_messages':True}
+                    row=db.execute('SELECT preferences_json FROM zyra_page_preferences WHERE page_id=?',(page_id,)).fetchone()
+                    try:clean.update(json.loads(row['preferences_json'])) if row else None
+                    except Exception:pass
+                    for k,v in prefs.items():
+                        if k in allowed:
+                            if v not in allowed[k]:self.send_json(400,{'error':'Preferência inválida: '+k});return
+                            clean[k]=v
+                        elif k in ('notifications','allow_messages') and isinstance(v,bool):clean[k]=v
+                    db.execute('INSERT INTO zyra_page_preferences(page_id,preferences_json,updated_at) VALUES(?,?,?) ON CONFLICT(page_id) DO UPDATE SET preferences_json=excluded.preferences_json,updated_at=excluded.updated_at',(page_id,json.dumps(clean,ensure_ascii=False),time.time()))
+                    self.send_json(200,{'ok':True,'preferences':clean});return
+        # Para endpoints pessoais, devolve o corpo original ao handler legado.
+        self.rfile=_zyra_io.BytesIO(raw)
+    return _ZYRA_V573_ORIG_POST(self)
+ZYRAHandler.do_POST=_zyra_v573_post
+
+_ZYRA_V573_UI = r"""
+<script id="zyra-v573-page-context">
+(function(){
+ if(window.__zyraV573)return;window.__zyraV573=true;
+ const active=()=>Number(localStorage.getItem('zyra_active_page_id')||0)||0;
+ const prev=window.socialRequest;
+ if(typeof prev==='function'){window.socialRequest=function(url,method='GET',data){const id=active(),m=String(method||'GET').toUpperCase(),parts=String(url||'').split('?'),base=parts.shift(),q=new URLSearchParams(parts.join('?'));
+   if(id&&m==='GET'&&['/api/social/chats','/api/social/messages','/api/social/notifications','/api/social/settings'].includes(base))q.set('page_id',String(id));
+   if(id&&m!=='GET'&&['/api/social/messages','/api/social/notifications/read','/api/social/settings'].includes(base))data={...(data||{}),page_id:id};
+   return prev.call(this,base+(q.toString()?'?'+q.toString():''),method,data);
+ };}
+ const oldOpen=window.openChat;
+ window.openChat=async function(id,name){if(!active())return oldOpen?.apply(this,arguments);const target=Number(id);if(!target)return;try{if(window.chatRefreshTimer)clearInterval(window.chatRefreshTimer);activeChatId=target;go('messages');const list=document.getElementById('chatList'),thread=document.getElementById('chatThread');if(list)list.style.display='none';if(thread)thread.style.display='block';const title=document.getElementById('chatTitle');if(title)title.textContent=name||'Conversa';await window.refreshMessages(false);window.chatRefreshTimer=setInterval(()=>{if(Number(activeChatId)===target&&document.visibilityState==='visible')window.refreshMessages(true)},4000);}catch(e){window.toast?.(e.message||'Não foi possível abrir a conversa da Página.')}};
+ const oldLoad=window.loadNotifications;
+ window.loadNotifications=async function(){const id=active();if(!id)return oldLoad?.apply(this,arguments);try{const r=await socialRequest('/api/social/notifications');const box=document.getElementById('notificationList')||document.getElementById('notificationsList')||document.getElementById('alertsList')||document.getElementById('notifications');if(box){const items=r.notifications||[];box.innerHTML=items.length?items.map(n=>`<div class="card"><b>${String(n.actor_name||'ZYRA').replace(/[&<>]/g,'')}</b><p>${String(n.body||n.preview||'').replace(/[&<>]/g,'')}</p><small>${n.time_label||''}</small></div>`).join(''):'<div class="empty">Ainda não há notificações para esta Página.</div>';}return r;}catch(e){window.toast?.(e.message||'Não foi possível carregar as notificações da Página.')}};
+ async function paintPageFace(){const id=active();if(!id)return;try{const r=await socialRequest('/api/social/pages/mine');const pg=(r.pages||[]).find(x=>Number(x.id)===id);if(!pg)return;const face=el=>{if(el)el.innerHTML=pg.avatar?'<img src="'+pg.avatar+'" alt="">':String(pg.name||'P').trim().slice(0,1).toUpperCase()};face(document.querySelector('#home .composer .avatar'));face(document.getElementById('miniAvatar'));const q=document.getElementById('quickPostText');if(q)q.placeholder='Publicar como '+pg.name+'...';const notes=document.querySelector('#chatNotesRail .own-note .note-avatar');if(notes)face(notes);}catch(e){console.warn('Identidade da Página:',e.message)}}
+ const oldChats=window.loadChats;
+ window.loadChats=async function(){const id=active();const result=await oldChats?.apply(this,arguments);if(!id)return result;const box=document.getElementById('chatList');if(box&&!box.querySelector('[data-page-new-chat]')){const panel=document.createElement('div');panel.dataset.pageNewChat='1';panel.className='card';panel.innerHTML='<b>Nova conversa como Página</b><input id="zyraPageChatSearch" class="field" placeholder="Procurar utilizador pelo nome"><div id="zyraPageChatResults"></div>';box.prepend(panel);const input=panel.querySelector('#zyraPageChatSearch'),out=panel.querySelector('#zyraPageChatResults');let timer=null;input.addEventListener('input',()=>{clearTimeout(timer);timer=setTimeout(async()=>{const q=input.value.trim();if(q.length<2){out.innerHTML='';return;}try{const r=await socialRequest('/api/social/users?q='+encodeURIComponent(q));out.innerHTML=(r.users||[]).slice(0,8).map(u=>'<button type="button" class="rowline" data-page-chat-user="'+Number(u.id)+'" style="width:100%;background:none;color:inherit;text-align:left"><b>'+String(u.name||'Utilizador').replace(/[&<>]/g,'')+'</b><span>＋</span></button>').join('')||'<small class="small">Nenhum utilizador encontrado.</small>';out.querySelectorAll('[data-page-chat-user]').forEach(b=>b.onclick=async()=>{const uid=Number(b.dataset.pageChatUser),msg=prompt('Primeira mensagem enviada como Página:');if(!msg||!msg.trim())return;try{await socialRequest('/api/social/messages','POST',{user_id:uid,text:msg.trim()});await window.loadChats();await window.openChat(uid,b.querySelector('b')?.textContent||'Conversa');}catch(e){window.toast?.(e.message||'Não foi possível iniciar a conversa.')}});}catch(e){out.textContent=e.message||'Erro na pesquisa.'}},250)}); }return result;};
+ const oldSet=window.zyraSetPageIdentity;if(typeof oldSet==='function'&&!oldSet.__v573){const wrapped=async function(id){const ok=await oldSet.apply(this,arguments);if(ok){if(typeof window.loadChats==='function')await window.loadChats();if(typeof window.loadNotifications==='function'&&document.getElementById('alerts')?.classList.contains('active'))await window.loadNotifications();}return ok;};wrapped.__v573=true;window.zyraSetPageIdentity=wrapped;}
+ document.addEventListener('zyra:identity-changed',()=>{paintPageFace();if(typeof window.loadChats==='function')window.loadChats();if(typeof window.loadNotifications==='function'&&document.getElementById('alerts')?.classList.contains('active'))window.loadNotifications()});
+ document.addEventListener('DOMContentLoaded',paintPageFace);if(document.readyState!=='loading')paintPageFace();
+})();
+</script>
+"""
+HTML = HTML.replace('</body></html>', _ZYRA_V573_UI + '</body></html>', 1)
+HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.73</title>', HTML, count=1)
+
+
+# ============================================================
+# ZYRA V5.23.74 — Mensagens para Páginas apenas por seguidores.
+# A regra é validada no servidor; a interface apenas acompanha o estado.
+# ============================================================
+_ZYRA_V574_PREVIOUS_POST = ZYRAHandler.do_POST
+
+def _zyra_v574_post(self):
+    from urllib.parse import urlparse
+    route=urlparse(self.path).path
+    if route == '/api/social/pages/message':
+        user=self.current_user()
+        if not user:
+            self.send_json(401,{'error':'Inicia sessão para continuar.'}); return
+        try:
+            raw=self.rfile.read(int(self.headers.get('Content-Length','0')))
+            payload=json.loads(raw.decode('utf-8') or '{}')
+        except Exception as e:
+            self.send_json(400,{'error':str(e)}); return
+        page_id=int(payload.get('page_id') or 0)
+        body=str(payload.get('text') or '').strip()[:5000]
+        img=str(payload.get('image') or '')
+        if not page_id:
+            self.send_json(400,{'error':'Página inválida.'}); return
+        if not body and not img:
+            self.send_json(400,{'error':'Escreve uma mensagem antes de enviar.'}); return
+        if img and (not img.startswith('data:image/') or len(img)>8*1024*1024):
+            self.send_json(400,{'error':'Imagem inválida ou demasiado grande.'}); return
+        with connect_db() as db:
+            page=db.execute('SELECT id,name,owner_id FROM zyra_pages WHERE id=?',(page_id,)).fetchone()
+            if not page:
+                self.send_json(404,{'error':'Página não encontrada.'}); return
+            is_manager=bool(_zyra_v573_page_access(db,page_id,user['id']))
+            if is_manager:
+                self.send_json(400,{'error':'Para enviar mensagens como Página, troca primeiro para a identidade da Página.'}); return
+            follows=db.execute('SELECT 1 FROM zyra_page_follows WHERE page_id=? AND user_id=?',(page_id,user['id'])).fetchone()
+            if not follows:
+                self.send_json(403,{'error':'Segue esta Página antes de lhe enviares uma SMS.'}); return
+            pref=db.execute('SELECT preferences_json FROM zyra_page_preferences WHERE page_id=?',(page_id,)).fetchone()
+            try: settings=json.loads(pref['preferences_json']) if pref else {}
+            except Exception: settings={}
+            if settings.get('allow_messages') is False:
+                self.send_json(403,{'error':'Esta Página não está a receber mensagens neste momento.'}); return
+            now=time.time()
+            db.execute("INSERT INTO zyra_page_direct_messages(page_id,user_id,sender_kind,sender_user_id,body,image,created_at) VALUES(?,?,'user',?,?,?,?)",
+                       (page_id,user['id'],user['id'],body,img,now))
+            db.execute("INSERT INTO zyra_page_notifications(page_id,actor_id,kind,entity_id,body,created_at) VALUES(?,?,'message',?,'Recebeste uma nova SMS.',?)",
+                       (page_id,user['id'],user['id'],now))
+        self.send_json(201,{'ok':True,'page_id':page_id,'message':'Mensagem enviada à Página.'}); return
+    return _ZYRA_V574_PREVIOUS_POST(self)
+
+ZYRAHandler.do_POST=_zyra_v574_post
+
+_ZYRA_V574_UI = r"""
+<style id="zyra-v574-page-message-style">
+.zyra-page-profile-actions.zyra-v574-has-message{grid-template-columns:minmax(0,1.15fr) minmax(0,1fr) minmax(0,1fr) 48px!important}
+.zyra-page-profile-actions .zyra-v574-message{background:#21132e;border:1px solid #a13bd0;color:#f5e8ff;font-weight:750}
+@media(max-width:390px){.zyra-page-profile-actions.zyra-v574-has-message{grid-template-columns:minmax(0,1.1fr) minmax(0,1fr) minmax(0,1fr) 42px!important}.zyra-page-profile-actions .zyra-v574-message{font-size:11px!important;padding:9px 3px!important}}
+</style>
+<script id="zyra-v574-page-message-ui">
+(function(){
+ if(window.__zyraV574)return;window.__zyraV574=true;
+ const oldOpen=window.openZYRAPageAdvanced52352;
+ if(typeof oldOpen==='function'){
+  window.openZYRAPageAdvanced52352=async function(id){
+   const result=await oldOpen.apply(this,arguments);
+   try{
+    const r=await window.socialRequest('/api/social/pages');
+    const pg=(r.pages||[]).find(x=>Number(x.id)===Number(id));
+    const detail=document.getElementById('zyraPageDetail530');
+    const actions=detail?.querySelector('.zyra-page-profile-actions');
+    if(!pg||!actions)return result;
+    const existing=actions.querySelector('[data-zyra-page-message]');
+    if(pg.is_admin){existing?.remove();actions.classList.remove('zyra-v574-has-message');return result;}
+    actions.classList.add('zyra-v574-has-message');
+    if(!existing){
+     const b=document.createElement('button');b.type='button';b.className='zyra-v574-message';b.dataset.zyraPageMessage='1';
+     const share=actions.querySelector('.zyra-page-share');
+     if(share)actions.insertBefore(b,share);else actions.appendChild(b);
+     b.addEventListener('click',async()=>{
+      if(!b.dataset.following||b.dataset.following!=='1'){
+       window.toast?.('Segue esta Página primeiro para poderes enviar uma SMS.');
+       const follow=actions.querySelector('.zyra-page-follow');follow?.scrollIntoView?.({block:'center',behavior:'smooth'});return;
+      }
+      const text=window.prompt('Escreve uma mensagem para '+(pg.name||'esta Página')+':');
+      if(text===null||!text.trim())return;
+      b.disabled=true;
+      try{await window.socialRequest('/api/social/pages/message','POST',{page_id:Number(id),text:text.trim()});window.toast?.('Mensagem enviada à Página.');}
+      catch(e){window.toast?.(e.message||'Não foi possível enviar a mensagem.');}
+      finally{b.disabled=false;}
+     });
+    }
+    const b=actions.querySelector('[data-zyra-page-message]');
+    b.dataset.following=pg.following?'1':'0';
+    b.textContent=pg.following?'✉ Enviar SMS':'✉ Segue para enviar';
+    b.title=pg.following?'Enviar uma mensagem privada à Página':'É necessário seguir a Página antes de enviar uma SMS';
+   }catch(e){console.warn('SMS da Página:',e.message)}
+   return result;
+  };
+ }
+ const oldFollow=window.followZYRAPage530;
+ if(typeof oldFollow==='function'){
+  window.followZYRAPage530=async function(id,on){
+   const result=await oldFollow.apply(this,arguments);
+   if(Number(window.__zyraCurrentPageId)===Number(id)&&typeof window.openZYRAPageAdvanced52352==='function')await window.openZYRAPageAdvanced52352(Number(id));
+   return result;
+  };
+ }
+})();
+</script>
+"""
+HTML = HTML.replace('</body></html>', _ZYRA_V574_UI + '</body></html>', 1)
+HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.74</title>', HTML, count=1)
+
+
 if __name__ == "__main__":
     init_db()
-    print("\\nZYRA V5.23.72 iniciada!")
+    print("\\nZYRA V5.23.74 iniciada!")
     print("Base de dados:", DB_PATH)
     print(f"Servidor pronto em {HOST}:{PORT}")
     print("A identidade da Página, Feed e Stories está ativa nesta versão.")
