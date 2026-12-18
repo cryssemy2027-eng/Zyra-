@@ -995,7 +995,7 @@ class ZYRAHandler(BaseHTTPRequestHandler):
                 (SELECT l.reaction FROM social_likes l WHERE l.post_id=p.id AND l.user_id=?) AS my_reaction,
                 EXISTS(SELECT 1 FROM social_saved_posts sp WHERE sp.post_id=p.id AND sp.user_id=?) AS is_saved
                 FROM social_posts p JOIN auth_users u ON u.id=p.user_id
-                WHERE (p.user_id=? OR p.audience='public' OR (p.audience='friends' AND EXISTS(
+                WHERE p.page_id IS NULL AND (p.user_id=? OR p.audience='public' OR (p.audience='friends' AND EXISTS(
                     SELECT 1 FROM friendships f WHERE (f.user_low=? AND f.user_high=p.user_id) OR (f.user_high=? AND f.user_low=p.user_id)
                 ))) AND (?=0 OR EXISTS(SELECT 1 FROM social_saved_posts sp2 WHERE sp2.post_id=p.id AND sp2.user_id=?))
                 ORDER BY p.created_at DESC LIMIT ? OFFSET ?""", (user_id,user_id,user_id,user_id,user_id,1 if saved_only else 0,user_id,max(1,min(int(limit),50)),max(0,int(offset)))).fetchall()
@@ -6299,7 +6299,7 @@ def _zyra_v558_get(self):
                     EXISTS(SELECT 1 FROM zyra_page_follows pf WHERE pf.page_id=pg.id AND pf.user_id=?) AS page_following,
                     EXISTS(SELECT 1 FROM zyra_page_members pm WHERE pm.page_id=pg.id AND pm.user_id=? AND pm.role IN ('admin','editor')) AS page_is_admin
                 FROM social_posts p JOIN zyra_pages pg ON pg.id=p.page_id
-                WHERE p.page_id IS NOT NULL AND (?=0 OR p.page_id=?) AND (pg.privacy='public' OR EXISTS(
+                WHERE p.page_id IS NOT NULL AND (?<>0 AND p.page_id=?) AND (pg.privacy='public' OR EXISTS(
                   SELECT 1 FROM zyra_page_members m WHERE m.page_id=pg.id AND m.user_id=?))
                 ORDER BY p.created_at DESC LIMIT ? OFFSET ?""",
                 (active_page_id,user['id'],user['id'],user['id'],user['id'],active_page_id,active_page_id,limit,offset)).fetchall()
@@ -6322,7 +6322,7 @@ def _zyra_v558_get(self):
                     'is_saved':bool(db.execute('SELECT 1 FROM social_saved_posts WHERE post_id=? AND user_id=?',(item['id'],user['id'])).fetchone())})
                 counts={emoji:0 for emoji in ('❤️','😂','😮','😢','😡','🔥')}
                 if active_page_id:
-                    social_reaction_rows=db.execute("SELECT reaction,COUNT(*) total FROM social_likes WHERE post_id=? AND user_id<>? GROUP BY reaction",(item['id'],user['id'])).fetchall()
+                    social_reaction_rows=db.execute("SELECT reaction,COUNT(*) total FROM social_likes WHERE post_id=? GROUP BY reaction",(item['id'],)).fetchall()
                 else:
                     social_reaction_rows=db.execute("SELECT reaction,COUNT(*) total FROM social_likes WHERE post_id=? GROUP BY reaction",(item['id'],)).fetchall()
                 for rr in social_reaction_rows:
@@ -8390,6 +8390,170 @@ _ZYRA_V577_UI = r"""
 """
 HTML = HTML.replace('</body></html>', _ZYRA_V577_UI + '</body></html>', 1)
 HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.77</title>', HTML, count=1)
+
+
+
+# ============================================================
+# ZYRA V5.23.78 — isolamento de interações dos Loops por Página.
+# Migração aditiva: as reações/comentários pessoais existentes não são alterados.
+# ============================================================
+_ZYRA_V578_INIT_PREVIOUS = init_db
+def _zyra_v578_init_db():
+    _ZYRA_V578_INIT_PREVIOUS()
+    with connect_db() as db:
+        db.executescript("""
+        CREATE TABLE IF NOT EXISTS zyra_page_loop_reactions(
+          page_id INTEGER NOT NULL, loop_kind TEXT NOT NULL, loop_id INTEGER NOT NULL,
+          reaction TEXT NOT NULL DEFAULT '❤️', created_at REAL NOT NULL,
+          PRIMARY KEY(page_id,loop_kind,loop_id),
+          FOREIGN KEY(page_id) REFERENCES zyra_pages(id) ON DELETE CASCADE
+        );
+        CREATE TABLE IF NOT EXISTS zyra_page_loop_comments(
+          id INTEGER PRIMARY KEY AUTOINCREMENT, page_id INTEGER NOT NULL,
+          loop_kind TEXT NOT NULL, loop_id INTEGER NOT NULL, body TEXT NOT NULL,
+          created_at REAL NOT NULL,
+          FOREIGN KEY(page_id) REFERENCES zyra_pages(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_zyra_page_loop_comments
+          ON zyra_page_loop_comments(loop_kind,loop_id,created_at);
+        """)
+init_db = _zyra_v578_init_db
+
+_ZYRA_V578_PREVIOUS_GET = ZYRAHandler.do_GET
+def _zyra_v578_get(self):
+    from urllib.parse import urlparse,parse_qs
+    parsed=urlparse(self.path); route=parsed.path; q=parse_qs(parsed.query)
+    if route == '/api/social/loops/comments' and (q.get('page_id') or ['0'])[0]:
+        user=self.current_user()
+        if not user:
+            self.send_json(401,{'error':'Inicia sessão para continuar.'}); return
+        try:
+            page_id=int((q.get('page_id') or ['0'])[0] or 0)
+            loop_id=int((q.get('loop_id') or ['0'])[0] or 0)
+            kind='page' if (q.get('kind') or ['user'])[0]=='page' else 'user'
+        except (TypeError,ValueError):
+            self.send_json(400,{'error':'Loop inválido.'}); return
+        with connect_db() as db:
+            page=_zyra_v558_page_member(db,page_id,user['id'])
+            if not page:
+                self.send_json(403,{'error':'Não tens permissão para utilizar esta Página.'}); return
+            user_rows=db.execute("""SELECT c.id,c.body,c.created_at,u.id user_id,u.name,
+                (SELECT state_json FROM user_states s WHERE s.user_id=u.id) profile_state,
+                0 is_page_comment,'' page_name,'' page_avatar
+                FROM zyra_loop_comments c JOIN auth_users u ON u.id=c.user_id
+                WHERE c.loop_kind=? AND c.loop_id=? ORDER BY c.created_at ASC LIMIT 100""",(kind,loop_id)).fetchall()
+            page_rows=db.execute("""SELECT c.id,c.body,c.created_at,NULL user_id,p.name,
+                '' profile_state,1 is_page_comment,p.name page_name,p.avatar page_avatar
+                FROM zyra_page_loop_comments c JOIN zyra_pages p ON p.id=c.page_id
+                WHERE c.loop_kind=? AND c.loop_id=? ORDER BY c.created_at ASC LIMIT 100""",(kind,loop_id)).fetchall()
+        items=[]
+        for row in sorted([dict(x) for x in user_rows]+[dict(x) for x in page_rows],key=lambda x:x['created_at']):
+            if row['is_page_comment']:
+                row['avatar']=row.pop('page_avatar') or ''
+            else:
+                try: row['avatar']=json.loads(row.pop('profile_state') or '{}').get('avatar','')
+                except (TypeError,ValueError): row['avatar']=''
+            row['time']=time.strftime('%d/%m/%Y %H:%M',time.localtime(row['created_at']))
+            items.append(row)
+        self.send_json(200,{'comments':items,'identity':{'type':'page','id':page_id,'name':page['name']}}); return
+
+    if route == '/api/social/loops/feed' and (q.get('page_id') or ['0'])[0]:
+        user=self.current_user()
+        if not user:
+            self.send_json(401,{'error':'Inicia sessão para continuar.'}); return
+        try: page_id=int((q.get('page_id') or ['0'])[0] or 0)
+        except (TypeError,ValueError): page_id=0
+        with connect_db() as db:
+            page=_zyra_v558_page_member(db,page_id,user['id']) if page_id else None
+        if not page:
+            self.send_json(403,{'error':'Não tens permissão para utilizar esta Página.'}); return
+        original_send=self.send_json
+        captured={}
+        self.send_json=lambda status,payload,**kwargs: captured.update(status=status,payload=payload,kwargs=kwargs)
+        try: _ZYRA_V578_PREVIOUS_GET(self)
+        finally: self.send_json=original_send
+        if 'payload' not in captured:
+            return
+        payload=captured['payload']
+        with connect_db() as db:
+            for item in payload.get('loops',[]):
+                kind='page' if item.get('page_id') else 'user'
+                loop_id=int(item.get('id') or 0)
+                personal_count=db.execute('SELECT COUNT(*) FROM zyra_loop_reactions WHERE loop_kind=? AND loop_id=?',(kind,loop_id)).fetchone()[0]
+                page_count=db.execute('SELECT COUNT(*) FROM zyra_page_loop_reactions WHERE loop_kind=? AND loop_id=?',(kind,loop_id)).fetchone()[0]
+                item['reaction_count']=int(personal_count)+int(page_count)
+                own=db.execute('SELECT reaction FROM zyra_page_loop_reactions WHERE page_id=? AND loop_kind=? AND loop_id=?',(page_id,kind,loop_id)).fetchone()
+                item['my_reaction']=own['reaction'] if own else ''
+                item['my_reaction_kind']='page'
+        payload['identity']={'type':'page','id':page_id,'name':page['name']}
+        original_send(captured['status'],payload,**captured.get('kwargs',{})); return
+    return _ZYRA_V578_PREVIOUS_GET(self)
+ZYRAHandler.do_GET=_zyra_v578_get
+
+_ZYRA_V578_PREVIOUS_POST = ZYRAHandler.do_POST
+def _zyra_v578_post(self):
+    from urllib.parse import urlparse
+    route=urlparse(self.path).path
+    if route in ('/api/social/loops/react','/api/social/loops/comment'):
+        user=self.current_user()
+        if not user:
+            self.send_json(401,{'error':'Inicia sessão para continuar.'}); return
+        try:
+            raw=self.rfile.read(int(self.headers.get('Content-Length','0')))
+            payload=json.loads(raw.decode('utf-8') or '{}')
+        except Exception as e:
+            self.send_json(400,{'error':str(e)}); return
+        page_id=int(payload.get('page_id') or 0)
+        if page_id:
+            loop_id=int(payload.get('loop_id') or 0)
+            kind='page' if payload.get('kind')=='page' else 'user'
+            with connect_db() as db:
+                page=_zyra_v558_page_member(db,page_id,user['id'])
+                if not page:
+                    self.send_json(403,{'error':'Não tens permissão para agir como esta Página.'}); return
+                table='zyra_page_loops' if kind=='page' else 'social_loops'
+                if not db.execute('SELECT 1 FROM '+table+' WHERE id=?',(loop_id,)).fetchone():
+                    self.send_json(404,{'error':'Loop não encontrado.'}); return
+                if route.endswith('/react'):
+                    reaction=str(payload.get('reaction') or '❤️')
+                    if reaction not in {'❤️','😂','😮','😢','😡','🔥'}:
+                        self.send_json(400,{'error':'Reação inválida.'}); return
+                    old=db.execute('SELECT reaction FROM zyra_page_loop_reactions WHERE page_id=? AND loop_kind=? AND loop_id=?',(page_id,kind,loop_id)).fetchone()
+                    if old and old['reaction']==reaction:
+                        db.execute('DELETE FROM zyra_page_loop_reactions WHERE page_id=? AND loop_kind=? AND loop_id=?',(page_id,kind,loop_id)); active=False
+                    else:
+                        db.execute('INSERT INTO zyra_page_loop_reactions(page_id,loop_kind,loop_id,reaction,created_at) VALUES(?,?,?,?,?) ON CONFLICT(page_id,loop_kind,loop_id) DO UPDATE SET reaction=excluded.reaction,created_at=excluded.created_at',(page_id,kind,loop_id,reaction,time.time())); active=True
+                    count=db.execute('SELECT (SELECT COUNT(*) FROM zyra_loop_reactions WHERE loop_kind=? AND loop_id=?)+(SELECT COUNT(*) FROM zyra_page_loop_reactions WHERE loop_kind=? AND loop_id=?)',(kind,loop_id,kind,loop_id)).fetchone()[0]
+                    self.send_json(200,{'ok':True,'active':active,'count':count,'reaction':reaction if active else None,'identity':{'type':'page','id':page_id,'name':page['name']}}); return
+                body=str(payload.get('text') or '').strip()
+                if not body or len(body)>1000:
+                    self.send_json(400,{'error':'O comentário deve ter entre 1 e 1000 caracteres.'}); return
+                cur=db.execute('INSERT INTO zyra_page_loop_comments(page_id,loop_kind,loop_id,body,created_at) VALUES(?,?,?,?,?)',(page_id,kind,loop_id,body,time.time()))
+                count=db.execute('SELECT (SELECT COUNT(*) FROM zyra_loop_comments WHERE loop_kind=? AND loop_id=?)+(SELECT COUNT(*) FROM zyra_page_loop_comments WHERE loop_kind=? AND loop_id=?)',(kind,loop_id,kind,loop_id)).fetchone()[0]
+            self.send_json(201,{'ok':True,'comment_id':cur.lastrowid,'count':count,'name':page['name'],'identity':{'type':'page','id':page_id,'name':page['name']}}); return
+        self.rfile=_zyra_io.BytesIO(raw)
+    return _ZYRA_V578_PREVIOUS_POST(self)
+ZYRAHandler.do_POST=_zyra_v578_post
+
+_ZYRA_V578_UI = r"""
+<script id="zyra-v578-loop-identity">
+(function(){
+ if(window.__zyraV578UI)return;window.__zyraV578UI=true;
+ const active=()=>Number(localStorage.getItem('zyra_active_page_id')||0)||0;
+ const previous=window.socialRequest;
+ if(typeof previous==='function'){
+  window.socialRequest=function(url,method='GET',data){
+   const id=active(),m=String(method||'GET').toUpperCase(),parts=String(url||'').split('?'),base=parts.shift(),q=new URLSearchParams(parts.join('?'));
+   if(id&&m==='GET'&&['/api/social/loops/feed','/api/social/loops/comments'].includes(base))q.set('page_id',String(id));
+   if(id&&m!=='GET'&&['/api/social/loops/react','/api/social/loops/comment'].includes(base))data={...(data||{}),page_id:id};
+   return previous.call(this,base+(q.toString()?'?'+q.toString():''),method,data);
+  };
+ }
+})();
+</script>
+"""
+HTML = HTML.replace('</body></html>', _ZYRA_V578_UI + '</body></html>', 1)
+HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.78</title>', HTML, count=1)
 
 if __name__ == "__main__":
     init_db()
