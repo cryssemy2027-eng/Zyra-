@@ -6303,6 +6303,11 @@ def _zyra_v558_get(self):
                   SELECT 1 FROM zyra_page_members m WHERE m.page_id=pg.id AND m.user_id=?))
                 ORDER BY p.created_at DESC LIMIT ? OFFSET ?""",
                 (active_page_id,user['id'],user['id'],user['id'],user['id'],limit,offset)).fetchall()
+            # V5.23.76: quando uma Página está ativa, o Feed representa
+            # exclusivamente essa Página; não mistura publicações pessoais.
+            if active_page_id:
+                personal=[]
+                rows=[r for r in rows if int(r['page_id'] or 0)==active_page_id]
             page_post_ids={int(r['id']) for r in rows}
             personal=[x for x in personal if int(x.get('id',0)) not in page_post_ids]
             page_items=[]
@@ -7824,7 +7829,7 @@ _ZYRA_V572_FINAL_UI = r"""
  window.zyraPageToggleMenu52353=function(){const m=$('zyraPageMenuPanel52353');if(m)m.hidden=!m.hidden;};
  window.openZYRAPageMenuOwner52353=function(){const m=$('zyraPageMenuPanel52353');if(m)m.hidden=false;};
  document.addEventListener('click',ev=>{const menu=ev.target.closest('.zyra-page-menu');if(menu){ev.preventDefault();ev.stopPropagation();ev.stopImmediatePropagation();window.zyraPageToggleMenu52353();}},true);
- async function boot(){await refreshPages();paintIdentity();const id=activeId();if(id&&!pages.some(p=>Number(p.id)===id)){localStorage.removeItem('zyra_active_page_id');paintIdentity();}document.documentElement.setAttribute('data-zyra-build','5.23.72');const badge=$('dbStatus');if(badge)badge.textContent='ZYRA · V5.23.73';}
+ async function boot(){await refreshPages();paintIdentity();const id=activeId();if(id&&!pages.some(p=>Number(p.id)===id)){localStorage.removeItem('zyra_active_page_id');paintIdentity();}document.documentElement.setAttribute('data-zyra-build','5.23.72');const badge=$('dbStatus');if(badge)badge.textContent='ZYRA · V5.23.76';}
  document.addEventListener('DOMContentLoaded',boot);if(document.readyState!=='loading')boot();window.addEventListener('zyra:login',boot);window.addEventListener('zyra:identity-changed',async()=>{await refreshPages();paintIdentity()});
 })();
 </script>
@@ -8113,7 +8118,7 @@ _ZYRA_V574_UI = r"""
 </script>
 """
 HTML = HTML.replace('</body></html>', _ZYRA_V574_UI + '</body></html>', 1)
-HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.75</title>', HTML, count=1)
+HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.76</title>', HTML, count=1)
 
 
 
@@ -8228,12 +8233,89 @@ _ZYRA_V575_UI = r"""
 </script>
 """
 HTML = HTML.replace('</body></html>', _ZYRA_V575_UI + '</body></html>', 1)
-HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.75</title>', HTML, count=1)
+HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.76</title>', HTML, count=1)
+
+
+
+# ============================================================
+# ZYRA V5.23.76 — Feed realmente separado por identidade ativa.
+# ============================================================
+_ZYRA_V576_UI = r"""
+<script id="zyra-v576-feed-identity">
+(function(){
+ if(window.__zyraV576)return;window.__zyraV576=true;
+ const active=()=>Number(localStorage.getItem('zyra_active_page_id')||0)||0;
+ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ const $=id=>document.getElementById(id);
+ let pages=[];
+ async function refresh(){
+   if(!active()){pages=[];paint();return null;}
+   try{
+     const r=await window.socialRequest('/api/social/pages/mine');
+     pages=Array.isArray(r.pages)?r.pages:[];
+     const pg=pages.find(p=>Number(p.id)===active());
+     if(!pg){localStorage.removeItem('zyra_active_page_id');pages=[];paint();return null;}
+     paint(pg);return pg;
+   }catch(e){console.warn('ZYRA identidade Feed:',e);return null;}
+ }
+ function paint(pg){
+   const id=active();
+   pg=pg||pages.find(p=>Number(p.id)===id)||null;
+   const u=window.currentUser||{};
+   const avatar=pg?.avatar||(!id?u.avatar:'');
+   const name=pg?.name||(!id?u.name:'');
+   const face=avatar?'<img src="'+esc(avatar)+'" alt="">':esc((name||'Z').trim().slice(0,1).toUpperCase());
+   const composer=document.querySelector('#home .composer');
+   if(composer){
+     const av=composer.querySelector('#miniAvatar,.avatar,.composer-avatar,[data-role="composer-avatar"]');
+     if(av)av.innerHTML=face;
+   }
+   const mini=$('miniAvatar');if(mini)mini.innerHTML=face;
+   const input=$('quickPostText');if(input)input.placeholder=id?'Publicar como '+(name||'Página')+'...':'O que queres partilhar hoje?';
+   document.body.classList.toggle('zyra-acting-as-page',!!id);
+   document.body.dataset.zyraActivePage=id?String(id):'';
+ }
+ // Assegura o parâmetro de identidade no pedido do Feed, mesmo após wrappers antigos.
+ const oldRequest=window.socialRequest;
+ if(typeof oldRequest==='function'&&!oldRequest.__zyraV576){
+   const wrapped=function(path,method='GET',data){
+     const m=String(method||'GET').toUpperCase();
+     if(m==='GET'&&String(path||'').split('?')[0]==='/api/social/feed'){
+       const parts=String(path).split('?'),params=new URLSearchParams(parts.slice(1).join('?'));
+       params.delete('acting_page_id');if(active())params.set('acting_page_id',String(active()));
+       path=parts[0]+(params.toString()?'?'+params.toString():'');
+     }
+     if(m!=='GET'&&active()&&['/api/social/posts','/api/social/loops','/api/social/reaction','/api/social/like','/api/social/comment','/api/social/reply','/api/social/posts/share','/api/social/stories/create'].includes(String(path||'').split('?')[0]))
+       data={...(data||{}),page_id:active()};
+     return oldRequest.call(this,path,method,data);
+   };
+   wrapped.__zyraV576=true;window.socialRequest=wrapped;
+ }
+ const oldSet=window.zyraSetPageIdentity;
+ if(typeof oldSet==='function'&&!oldSet.__zyraV576){
+   const wrapped=async function(id){
+     const result=await oldSet.apply(this,arguments);
+     if(result===false)return false;
+     await refresh();
+     if(typeof window.loadSocialFeed==='function')await window.loadSocialFeed(true);
+     return result;
+   };
+   wrapped.__zyraV576=true;window.zyraSetPageIdentity=wrapped;
+ }
+ document.addEventListener('zyra:identity-changed',()=>{refresh();if(typeof window.loadSocialFeed==='function')window.loadSocialFeed(true)});
+ document.addEventListener('DOMContentLoaded',()=>{refresh()});
+ if(document.readyState!=='loading')refresh();
+})();
+</script>
+"""
+HTML = HTML.replace('</body></html>', _ZYRA_V576_UI + '</body></html>', 1)
+HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.76</title>', HTML, count=1)
+
 
 
 if __name__ == "__main__":
     init_db()
-    print("\\nZYRA V5.23.75 iniciada!")
+    print("\\nZYRA V5.23.76 iniciada!")
     print("Base de dados:", DB_PATH)
     print(f"Servidor pronto em {HOST}:{PORT}")
     print("A identidade da Página, Feed e Stories está ativa nesta versão.")
