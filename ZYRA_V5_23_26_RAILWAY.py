@@ -8626,6 +8626,63 @@ HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.80</title
 
 
 
+# ZYRA V5.23.81 — desativação completa da funcionalidade Páginas na aplicação.
+# Mantém tabelas/dados existentes como salvaguarda; não altera contas pessoais.
+_ZYRA_V581_PREV_GET = ZYRAHandler.do_GET
+_ZYRA_V581_PREV_POST = ZYRAHandler.do_POST
+
+def _zyra_v581_is_page_request(path):
+    from urllib.parse import urlparse, parse_qs
+    parsed = urlparse(path)
+    route = parsed.path
+    query = parse_qs(parsed.query)
+    if route.startswith('/api/social/pages'):
+        return True
+    if any(k in query for k in ('page_id', 'acting_page_id')):
+        return True
+    return False
+
+def _zyra_v581_get(self):
+    if _zyra_v581_is_page_request(self.path):
+        self.send_json(404, {'error':'A funcionalidade Páginas está desativada nesta versão.'})
+        return
+    return _ZYRA_V581_PREV_GET(self)
+
+def _zyra_v581_post(self):
+    if _zyra_v581_is_page_request(self.path):
+        self.send_json(404, {'error':'A funcionalidade Páginas está desativada nesta versão.'})
+        return
+    return _ZYRA_V581_PREV_POST(self)
+
+ZYRAHandler.do_GET = _zyra_v581_get
+ZYRAHandler.do_POST = _zyra_v581_post
+
+_ZYRA_V581_UI = r'''<style id="zyra-pages-disabled-v581">
+#pages,.zyra-pages-screen,.zyraIdentityTab,.zyraIdentityPopover,.zyraIdentitySheet,.zyra-v568-identity-sheet,.zyra-page-detail,#zyraCreatePageFromAuth,#authCardCreatePageHint{display:none!important}
+</style>
+<script id="zyra-pages-disabled-v581-script">
+(function(){
+ try{localStorage.removeItem('zyra_active_page_id');sessionStorage.removeItem('zyra_pending_create_page')}catch(e){}
+ const blocked=/página|pagina|zyraIdentity|zyraPage|createPage|openCreatePage|pageIdentity/i;
+ function clean(){
+  document.querySelectorAll('#pages,.zyra-pages-screen,.zyraIdentityTab,.zyraIdentityPopover,.zyraIdentitySheet,.zyra-v568-identity-sheet,.zyra-page-detail,#zyraCreatePageFromAuth,#authCardCreatePageHint').forEach(e=>e.remove());
+  document.querySelectorAll('[data-screen="pages"],[onclick*="pages"]').forEach(e=>e.remove());
+  document.querySelectorAll('button,a').forEach(e=>{const t=(e.innerText||e.textContent||'').trim();if(/^criar (uma )?página$|^páginas$|^gerir páginas$/i.test(t))e.remove()});
+  document.body?.classList.remove('zyra-page-open');
+ }
+ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',clean,{once:true});else clean();
+ new MutationObserver(clean).observe(document.documentElement,{childList:true,subtree:true});
+ window.zyraSetPageIdentity=async()=>false;
+ window.zyraActivePageIdentity=()=>null;
+})();
+</script>'''
+HTML = HTML.replace('</body></html>', _ZYRA_V581_UI + '</body></html>', 1)
+HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.81</title>', HTML, count=1)
+
+if __name__ == "__main__":
+    pass
+
+
 if __name__ == "__main__":
     init_db()
     print("\\nZYRA V5.23.77 iniciada!")
@@ -8637,4 +8694,5 @@ if __name__ == "__main__":
         ThreadingHTTPServer((HOST, PORT), ZYRAHandler).serve_forever()
     except KeyboardInterrupt:
         print("\\nServidor ZYRA encerrado.")
+
 
