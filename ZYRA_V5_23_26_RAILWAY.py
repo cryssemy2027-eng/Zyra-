@@ -8303,6 +8303,133 @@ HTML = re.sub(
     flags=re.I
 )
 
+
+
+# ZYRA V5.23.77 — Marketplace na barra inferior e experiência de compra/venda.
+_ZYRA_V52377_MARKETPLACE = r"""
+<style id="zyra-marketplace-v52377">
+.bottom .zyra-market-nav{color:#d99cff}
+.bottom .zyra-market-nav.active{color:#d82cff}
+.bottom .zyra-market-nav svg{width:25px;height:25px}
+#market.zyra-marketplace{padding:14px 12px 110px}
+.zyra-market-head{display:flex;align-items:center;gap:12px;margin:4px 0 16px}
+.zyra-market-bag{width:54px;height:54px;border-radius:17px;display:grid;place-items:center;background:linear-gradient(135deg,#8b20ff,#ed35c7);font-size:29px}
+.zyra-market-head h2{margin:0;font-size:23px}.zyra-market-head p{margin:3px 0 0;color:#c9b7d7;font-size:13px}
+.zyra-market-actions{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;margin:14px 0}
+.zyra-market-action{min-width:0;min-height:88px;border:1px solid #623477;border-radius:15px;background:#1b1024;color:#f8eaff;padding:9px 3px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;font-size:11px}
+.zyra-market-action span{font-size:23px;color:#d42cff}.zyra-market-search{display:flex;gap:8px;margin:12px 0}
+.zyra-market-search input{flex:1;min-width:0;background:#1a1022;border:1px solid #603276;border-radius:13px;padding:13px;color:white}
+.zyra-market-search button{width:52px;border:1px solid #603276;border-radius:13px;background:#21132b;color:#e9b8ff;font-size:20px}
+.zyra-market-cats{display:flex;gap:7px;overflow-x:auto;padding:2px 0 12px;scrollbar-width:none}
+.zyra-market-cats button{white-space:nowrap;border:1px solid #58306b;border-radius:20px;padding:9px 14px;background:#21132b;color:#fff;font-size:12px}
+.zyra-market-cats button.active{background:linear-gradient(110deg,#8b20ff,#ed35c7);border-color:transparent}
+.zyra-market-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.zyra-market-product{overflow:hidden;border:1px solid #4d2b5d;border-radius:16px;background:#1b1024;min-width:0}
+.zyra-market-product img,.zyra-market-product .no-photo{width:100%;height:150px;object-fit:cover;display:grid;place-items:center;background:linear-gradient(135deg,#30203c,#160d1c);color:#bd83dc;font-size:34px}
+.zyra-market-product-body{padding:9px}
+.zyra-market-product h3{font-size:14px;margin:0 0 5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.zyra-market-price{font-size:18px;font-weight:800;color:#ed35c7;margin:4px 0}
+.zyra-market-location{font-size:11px;color:#c6b5d2;margin:3px 0 8px}
+.zyra-market-product-actions{display:flex;gap:6px}
+.zyra-market-product-actions button{flex:1;min-width:0;border:1px solid #59336a;border-radius:12px;background:#251530;color:#fff;padding:8px 3px;font-size:11px}
+.zyra-market-product-actions button.primary{background:linear-gradient(110deg,#8b20ff,#ed35c7);border:0}
+.zyra-market-banner{margin:14px 0 4px;padding:13px;border-radius:15px;background:linear-gradient(110deg,#8b20ff,#ed35c7);display:flex;align-items:center;justify-content:space-between;gap:8px}
+.zyra-market-banner b{display:block}.zyra-market-banner small{font-size:11px}
+.zyra-market-banner button{border:0;border-radius:20px;padding:9px 12px;color:#26102d;background:#fff;font-weight:700;white-space:nowrap}
+.zyra-market-empty{grid-column:1/-1;text-align:center;padding:24px 12px;color:#cbb8d7;background:#1b1024;border:1px dashed #654077;border-radius:14px}
+@media(min-width:650px){.zyra-market-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.zyra-market-product img,.zyra-market-product .no-photo{height:190px}}
+</style>
+<script id="zyra-marketplace-v52377-script">
+(function(){
+ const $id=id=>document.getElementById(id);
+ let listings=[], category='Todos', mode='all';
+ const favKey='zyra_market_favorites_v1';
+ function favorites(){try{return JSON.parse(localStorage.getItem(favKey)||'[]')}catch(e){return []}}
+ function saveFavorites(v){try{localStorage.setItem(favKey,JSON.stringify(v))}catch(e){}}
+ function escM(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+ function render(){
+  const grid=$id('zyraMarketGrid');if(!grid)return;
+  const q=($id('zyraMarketSearch')?.value||'').trim().toLocaleLowerCase();
+  const fav=favorites();const me=Number(typeof currentUser!=='undefined'&&currentUser?currentUser.id:0);
+  const shown=listings.filter(x=>{
+   const text=(x.title+' '+(x.description||'')+' '+(x.category||'')).toLocaleLowerCase();
+   return (!q||text.includes(q))&&(category==='Todos'||x.category===category)&&
+    (mode==='all'||(mode==='mine'&&Number(x.seller_id)===me)||(mode==='favorites'&&fav.includes(Number(x.id))));
+  });
+  grid.innerHTML=shown.length?shown.map(x=>{
+   const liked=fav.includes(Number(x.id));
+   const photo=x.image_data?'<img loading="lazy" src="'+escM(x.image_data)+'" alt="'+escM(x.title)+'">':'<div class="no-photo">🛍️</div>';
+   const own=Number(x.seller_id)===me;
+   return '<article class="zyra-market-product">'+photo+'<div class="zyra-market-product-body"><h3>'+escM(x.title)+'</h3><div class="zyra-market-price">'+Number(x.price||0).toLocaleString('pt-PT')+' '+escM(x.currency||'AOA')+'</div><div class="zyra-market-location">⌖ '+escM(x.location||'Angola')+'</div><div class="zyra-market-product-actions"><button class="primary" '+(own?'disabled':'')+' onclick="window.zyraMarketContact('+Number(x.id)+')">☏ Conversar</button><button aria-label="Guardar favorito" onclick="window.zyraMarketFavorite('+Number(x.id)+')">'+(liked?'♥':'♡')+'</button></div>'+(own?'<button style="width:100%;margin-top:6px" onclick="removeMarketListing('+Number(x.id)+')">Remover anúncio</button>':'')+'</div></article>';
+  }).join(''):'<div class="zyra-market-empty">Não encontrámos produtos nesta secção.</div>';
+ }
+ async function load(){
+  const grid=$id('zyraMarketGrid');if(!grid)return;
+  try{const r=await window.socialRequest('/api/social/market');listings=Array.isArray(r.listings)?r.listings:[];render()}
+  catch(e){grid.innerHTML='<div class="zyra-market-empty">Não foi possível carregar os anúncios. Verifica a ligação e tenta novamente.</div>'}
+ }
+ window.zyraMarketFavorite=id=>{const f=favorites(),n=Number(id);saveFavorites(f.includes(n)?f.filter(x=>x!==n):[...f,n]);render()};
+ window.zyraMarketContact=id=>{const x=listings.find(v=>Number(v.id)===Number(id));if(x&&typeof window.contactMarketSeller==='function')window.contactMarketSeller(x.id,x.title)};
+ window.zyraMarketMode=m=>{mode=m;document.querySelectorAll('[data-market-mode]').forEach(b=>b.classList.toggle('active',b.dataset.marketMode===m));render()};
+ window.zyraMarketCategory=c=>{category=c;document.querySelectorAll('[data-market-category]').forEach(b=>b.classList.toggle('active',b.dataset.marketCategory===c));render()};
+ window.zyraMarketSafeInfo=()=>{alert('Compras seguras na ZYRA: confirma a identidade do vendedor, combina a entrega em local público e verifica o produto antes de pagar. A ZYRA ainda não processa pagamentos nem oferece proteção de compra integrada.')};
+ function setup(){
+  document.documentElement.setAttribute('data-zyra-build','5.23.77');
+  if($id('dbStatus'))$id('dbStatus').textContent='ZYRA · V5.23.77';
+  const bottom=document.querySelector('.bottom');
+  if(bottom){
+   bottom.querySelectorAll('[data-screen="alerts"],[aria-label="Notificações"]').forEach(el=>el.remove());
+   let market=bottom.querySelector('[data-screen="market"]');
+   if(!market){market=document.createElement('button');market.className='navbtn zyra-market-nav';market.type='button';market.dataset.screen='market';market.setAttribute('aria-label','Marketplace');market.innerHTML='<svg class="svgicon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h18l-1.5-5h-15L3 9Zm1 2v9h16v-9M9 20v-6h6v6"/></svg><small>Marketplace</small>';const profile=bottom.querySelector('[data-screen="profile"],[aria-label="Perfil"]');bottom.insertBefore(market,profile||null)}
+   market.onclick=function(){window.go('market',market)};
+  }
+  const section=$id('market');if(!section)return;
+  section.classList.add('zyra-marketplace');
+  section.innerHTML='<div class="zyra-market-head"><div class="zyra-market-bag">▣</div><div><h2>ZYRA Marketplace</h2><p>Compre e venda com segurança!</p></div></div>'+
+   '<div class="zyra-market-actions">'+
+   '<button class="zyra-market-action" onclick="openMarketCreate()"><span>◆</span>Anunciar<br>Produto</button>'+
+   '<button class="zyra-market-action" onclick="zyraMarketMode(\'mine\')"><span>▣</span>Minhas<br>Lojas</button>'+
+   '<button class="zyra-market-action" onclick="zyraMarketMode(\'favorites\')"><span>♥</span>Meus<br>Favoritos</button>'+
+   '<button class="zyra-market-action" onclick="zyraMarketSafeInfo()"><span>⬟</span>Compras<br>Seguras</button></div>'+
+   '<div class="zyra-market-search"><input id="zyraMarketSearch" placeholder="⌕  Pesquisar produtos..." oninput="zyraMarketRefresh()"><button onclick="zyraMarketRefresh()" aria-label="Pesquisar">☷</button></div>'+
+   '<div class="zyra-market-cats">'+['Todos','Eletrónica','Moda','Casa','Telemóveis','Acessórios','Outros'].map(c=>'<button data-market-category="'+c+'" class="'+(c==='Todos'?'active':'')+'" onclick="zyraMarketCategory(\''+c+'\')">'+c+'</button>').join('')+'</div>'+
+   '<div class="zyra-market-grid" id="zyraMarketGrid"><div class="zyra-market-empty">A carregar produtos...</div></div>'+
+   '<div class="zyra-market-banner"><div><b>🛒 ZYRA Marketplace</b><small>Tudo o que precisas, num só lugar!</small></div><button onclick="openMarketCreate()">Anunciar Agora →</button></div>';
+  window.zyraMarketRefresh=render;
+
+  if(!$id('zyraMarketCreateModal')){
+   document.body.insertAdjacentHTML('beforeend','<div class="modalback" id="zyraMarketCreateModal" onclick="if(event.target===this)closeModal(\'zyraMarketCreateModal\')"><div class="modal"><h2>Anunciar produto</h2><input class="field" id="zyraMarketTitle" maxlength="100" placeholder="Nome do produto"><input class="field" id="zyraMarketPrice" type="number" min="0" step="1" placeholder="Preço em Kz (AOA)"><select class="field" id="zyraMarketCategory"><option>Eletrónica</option><option>Moda</option><option>Casa</option><option>Telemóveis</option><option>Acessórios</option><option>Outros</option></select><textarea class="field" id="zyraMarketDescription" maxlength="1500" placeholder="Descrição do produto"></textarea><label class="small">Fotografia do produto (opcional, máximo 5 MB)</label><input class="field" id="zyraMarketPhoto" type="file" accept="image/*"><div class="modalactions"><button onclick="closeModal(\'zyraMarketCreateModal\')">Cancelar</button><button class="primary" onclick="zyraMarketPublish()">Publicar anúncio</button></div></div></div>');
+  }
+  window.openMarketCreate=function(){ $id('zyraMarketCreateModal')?.classList.add('show') };
+  window.zyraMarketPublish=async function(){
+   const title=($id('zyraMarketTitle')?.value||'').trim();
+   const price=Number($id('zyraMarketPrice')?.value||0);
+   const description=($id('zyraMarketDescription')?.value||'').trim();
+   const category=$id('zyraMarketCategory')?.value||'Outros';
+   const file=$id('zyraMarketPhoto')?.files?.[0];
+   if(title.length<3||!Number.isFinite(price)||price<0){window.toast?.('Indica o nome do produto e um preço válido.');return}
+   if(file&&file.size>5*1024*1024){window.toast?.('A fotografia deve ter no máximo 5 MB.');return}
+   try{
+    const image_data=file?await window.fileData(file):'';
+    await window.socialRequest('/api/social/market/create','POST',{title,price,description,category,currency:'AOA',image_data});
+    ['zyraMarketTitle','zyraMarketPrice','zyraMarketDescription','zyraMarketPhoto'].forEach(id=>{const el=$id(id);if(el)el.value=''});
+    $id('zyraMarketCreateModal')?.classList.remove('show');
+    await load();window.toast?.('Anúncio publicado no Marketplace.');
+   }catch(e){window.toast?.(e.message||'Não foi possível publicar o anúncio.')}
+  };
+  const oldGo=window.go;
+  if(typeof oldGo==='function'&&!oldGo.__marketWrapped52377){const wrapped=function(id,el){const r=oldGo.apply(this,arguments);if(id==='market')load();return r};wrapped.__marketWrapped52377=true;window.go=wrapped}
+  load();
+ }
+ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',setup,{once:true});else setup();
+})();
+</script>
+"""
+if "</body></html>" not in HTML:
+    raise RuntimeError("Não foi encontrado o fim do HTML da ZYRA.")
+HTML = HTML.replace("</body></html>", _ZYRA_V52377_MARKETPLACE + "</body></html>", 1)
+HTML = re.sub(r"<title>ZYRA — [^<]+</title>", "<title>ZYRA — V5.23.77</title>", HTML, count=1, flags=re.I)
+
 if __name__ == "__main__":
     init_db()
     print("\\nZYRA V5.23.75 iniciada!")
