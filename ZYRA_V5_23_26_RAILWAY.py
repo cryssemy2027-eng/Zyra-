@@ -8231,6 +8231,78 @@ HTML = HTML.replace('</body></html>', _ZYRA_V575_UI + '</body></html>', 1)
 HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.75</title>', HTML, count=1)
 
 
+
+# ZYRA V5.23.76 — remover apenas as opções de criação de Página.
+# Mantém as contas, Páginas existentes, respetivos dados e restantes funcionalidades.
+HTML = re.sub(
+    r'<script\s+id=["\']zyra-settings-create-page-v52351["\'].*?</script>',
+    '',
+    HTML,
+    count=1,
+    flags=re.I | re.S
+)
+HTML = HTML.replace(
+    '<button class="primary" onclick="openZYRAPageCreateForm()">＋ Criar Página</button>',
+    ''
+)
+_ZYRA_V52376_REMOVE_CREATE_PAGE = r'''
+<style>
+.zyra-create-page-setting,
+button.zyra-create-page-setting,
+.zyra-pages-heading button[onclick*="openZYRAPageCreateForm"] {
+  display:none!important;
+}
+</style>
+<script id="zyra-remove-create-page-v52376">
+(function(){
+  function removeCreatePageOptions(){
+    try {
+      document.querySelectorAll('button,a,[role="button"]').forEach(function(el){
+        var label=(el.innerText || el.textContent || '').replace(/\s+/g,' ').trim();
+        if (/^＋?\s*Criar Página$/i.test(label) ||
+            /^Criar Página\b/i.test(label) ||
+            el.classList.contains('zyra-create-page-setting')) {
+          el.remove();
+        }
+      });
+    } catch (e) {
+      console.warn('ZYRA: não foi possível atualizar um controlo de criação de Página.', e);
+    }
+  }
+  window.openZYRAPageCreateForm = function(){ return false; };
+  window.createZYRAPage530 = window.openZYRAPageCreateForm;
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', removeCreatePageOptions, {once:true});
+  } else {
+    removeCreatePageOptions();
+  }
+  if (typeof MutationObserver !== 'undefined') {
+    var startObserver = function(){
+      if (!document.body) return;
+      var observer = new MutationObserver(removeCreatePageOptions);
+      observer.observe(document.body, {childList:true, subtree:true});
+    };
+    if (document.body) startObserver();
+    else document.addEventListener('DOMContentLoaded', startObserver, {once:true});
+  }
+})();
+</script>
+'''
+if "</body></html>" not in HTML:
+    raise RuntimeError("Não foi encontrado o fim do HTML da ZYRA.")
+HTML = HTML.replace(
+    "</body></html>",
+    _ZYRA_V52376_REMOVE_CREATE_PAGE + "</body></html>",
+    1
+)
+HTML = re.sub(
+    r'<title>ZYRA — [^<]+</title>',
+    '<title>ZYRA — V5.23.76</title>',
+    HTML,
+    count=1,
+    flags=re.I
+)
+
 if __name__ == "__main__":
     init_db()
     print("\\nZYRA V5.23.75 iniciada!")
