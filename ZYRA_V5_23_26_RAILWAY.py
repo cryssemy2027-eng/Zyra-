@@ -5742,52 +5742,6 @@ else:
 HTML = re.sub(r"<title>.*?</title>", "<title>ZYRA — V5.23.49</title>", HTML, count=1, flags=re.I)
 
 
-# ZYRA V5.23.51 — Criar Página nas Definições; perfil público preservado.
-# Não altera o botão Seguir nem o botão Mensagem do perfil público.
-_ZYRA_SETTINGS_CREATE_PAGE_V52351 = r"""
-<script id="zyra-settings-create-page-v52351">
-(function(){
-  if (window.__zyraSettingsCreatePage52351) return;
-  window.__zyraSettingsCreatePage52351 = true;
-
-  function addCreatePageToSettings(){
-    const settings = document.getElementById('settings');
-    const grid = settings && settings.querySelector('.account-tools-grid');
-    if (!grid || grid.querySelector('.zyra-create-page-setting')) return;
-
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'account-tool zyra-create-page-setting';
-    button.innerHTML = '<span class="tool-icon" aria-hidden="true">▣</span><b>Criar Página</b><small>Cria uma Página para a tua marca, projeto ou comunidade</small>';
-    button.addEventListener('click', function(){
-      if (typeof window.go === 'function') window.go('pages');
-      window.setTimeout(function(){
-        if (typeof window.createZYRAPage530 === 'function') {
-          window.createZYRAPage530();
-        } else if (typeof window.toast === 'function') {
-          window.toast('A área de Páginas ainda não está disponível.');
-        }
-      }, 180);
-    });
-    grid.appendChild(button);
-  }
-
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', addCreatePageToSettings, {once:true});
-  } else {
-    addCreatePageToSettings();
-  }
-  const observer = new MutationObserver(addCreatePageToSettings);
-  observer.observe(document.body, {childList:true, subtree:true});
-})();
-</script>
-"""
-if "</body></html>" not in HTML:
-    raise RuntimeError("Não foi encontrado o fim do HTML da ZYRA.")
-HTML = HTML.replace("</body></html>", _ZYRA_SETTINGS_CREATE_PAGE_V52351 + "</body></html>", 1)
-HTML = re.sub(r"<title>.*?</title>", "<title>ZYRA — V5.23.52</title>", HTML, count=1, flags=re.I)
-
-
 # ZYRA V5.23.52 — Páginas avançadas: pesquisa, detalhes e edição administrativa.
 _ZYRA_V52352_GET = ZYRAHandler.do_GET
 def _zyra_v52352_get(self):
@@ -8555,6 +8509,123 @@ _ZYRA_V578_UI = r"""
 HTML = HTML.replace('</body></html>', _ZYRA_V578_UI + '</body></html>', 1)
 HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.78</title>', HTML, count=1)
 
+# ============================================================
+# ZYRA V5.23.79 — alternância de identidade única e rápida.
+# Corrige seletores antigos concorrentes e sincroniza o Feed após a troca.
+# ============================================================
+_ZYRA_V579_UI = r"""
+<style id="zyra-v579-identity-style">
+.zyraIdentityChoice,.zyra-v568-identity-option,[data-identity-id]{cursor:pointer}
+body.zyra-acting-as-page #quickPostText{border-color:#a52be8}
+</style>
+<script id="zyra-v579-identity-final">
+(function(){
+ if(window.__zyraV579)return;window.__zyraV579=true;
+ const $=id=>document.getElementById(id), active=()=>Number(localStorage.getItem('zyra_active_page_id')||0)||0;
+ const esc=s=>String(s??'').replace(/[&<>\"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',"'":'&#39;'}[c]));
+ let pages=[],busy=false;
+ async function loadPages(){const r=await window.socialRequest('/api/social/pages/mine');pages=Array.isArray(r.pages)?r.pages:[];return pages;}
+ function paint(){const id=active(),pg=pages.find(p=>Number(p.id)===id),u=window.currentUser||{};
+  const name=id?(pg?.name||'Página'):(u.name||'Conta pessoal'),avatar=id?(pg?.avatar||''):(u.avatar||'');
+  const face=avatar?'<img src="'+esc(avatar)+'" alt="">':esc((name.trim()[0]||'Z').toUpperCase());
+  ['miniAvatar','zyraIdentityFace'].forEach(k=>{const el=$(k);if(el)el.innerHTML=face});
+  const input=$('quickPostText');if(input)input.placeholder=id?'Publicar como '+name+'...':'O que queres criar hoje?';
+  const label=$('zyraIdentityName');if(label)label.textContent=name;
+  const hint=$('zyraIdentityHint');if(hint)hint.textContent=id?'A utilizar a ZYRA como Página':'A utilizar a tua conta pessoal';
+  document.body.classList.toggle('zyra-acting-as-page',!!id);document.body.dataset.zyraActivePage=id?String(id):'';
+  document.querySelectorAll('[data-identity-id],[data-choice]').forEach(el=>{const v=Number(el.dataset.identityId??el.dataset.choice)||0;el.classList.toggle('selected',v===id);const c=el.querySelector('.check');if(c)c.textContent=v===id?'✓':''});
+ }
+ async function switchIdentity(value){const id=Number(value)||0;if(busy)return false;busy=true;
+  try{
+   await loadPages();if(id&&!pages.some(p=>Number(p.id)===id))throw new Error('Não tens permissões para gerir esta Página.');
+   if(id)localStorage.setItem('zyra_active_page_id',String(id));else localStorage.removeItem('zyra_active_page_id');
+   document.body.classList.remove('zyra-page-open');const detail=$('zyraPageDetail530'),directory=$('zyraPagesDirectory530');if(detail)detail.hidden=true;if(directory)directory.hidden=true;
+   paint();document.querySelectorAll('.zyraIdentityPopover,.zyra-v568-identity-sheet,.zyraIdentitySheet').forEach(x=>x.classList.remove('open'));
+   if(typeof window.go==='function')window.go('home');
+   // Não aguarda animações nem pedidos secundários: primeiro atualiza o Feed.
+   if(typeof window.loadSocialFeed==='function')await window.loadSocialFeed(true);
+   paint();document.dispatchEvent(new CustomEvent('zyra:identity-changed',{detail:{page_id:id}}));
+   return true;
+  }catch(e){window.toast?.(e.message||'Não foi possível trocar de identidade.');return false}
+  finally{busy=false}
+ }
+ window.zyraSetPageIdentity=switchIdentity;
+ window.zyraActivePageIdentity=()=>pages.find(p=>Number(p.id)===active())||null;
+ // Intercepta apenas controlos do seletor, antes dos handlers legados.
+ document.addEventListener('click',ev=>{
+  const el=ev.target.closest('.zyraIdentityChoice[data-choice],.zyraIdentityChoice[data-id],.zyra-v568-identity-option[data-identity-id],[data-identity-id].zyra-identity-option,[data-identity-id].zyraIdentityOption');
+  if(!el)return;const raw=el.dataset.identityId??el.dataset.choice??el.dataset.id;if(raw===undefined)return;
+  ev.preventDefault();ev.stopPropagation();ev.stopImmediatePropagation();switchIdentity(raw);
+ },true);
+ // Força a identidade ativa nos pedidos centrais sem mexer em outros endpoints.
+ const previous=window.socialRequest;
+ if(typeof previous==='function'&&!previous.__zyraV579){const wrapped=function(url,method='GET',data){
+  const id=active(),m=String(method||'GET').toUpperCase(),parts=String(url||'').split('?'),base=parts.shift(),q=new URLSearchParams(parts.join('?'));
+  if(m==='GET'&&base==='/api/social/feed'){q.delete('acting_page_id');if(id)q.set('acting_page_id',String(id));url=base+(q.toString()?'?'+q.toString():'')}
+  if(id&&m!=='GET'&&['/api/social/posts','/api/social/loops','/api/social/reaction','/api/social/like','/api/social/comment','/api/social/reply','/api/social/posts/share','/api/social/stories/create','/api/social/loops/react','/api/social/loops/comment'].includes(base))data={...(data||{}),page_id:id};
+  return previous.call(this,url,method,data);
+ };wrapped.__zyraV579=true;window.socialRequest=wrapped;}
+ async function boot(){try{await loadPages();const id=active();if(id&&!pages.some(p=>Number(p.id)===id))localStorage.removeItem('zyra_active_page_id');paint()}catch(e){console.warn('ZYRA identity boot',e)}}
+ document.addEventListener('DOMContentLoaded',boot);if(document.readyState!=='loading')boot();
+ document.addEventListener('zyra:identity-changed',()=>{loadPages().then(paint).catch(()=>paint())});
+})();
+</script>
+"""
+HTML = HTML.replace('</body></html>', _ZYRA_V579_UI + '</body></html>', 1)
+HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.79</title>', HTML, count=1)
+
+
+# ZYRA V5.23.80 — Criar Página diretamente no ecrã de autenticação.
+# Remove a entrada antiga nas Definições e preserva o formulário/API já existentes.
+_ZYRA_V580_AUTH_CREATE_PAGE = r"""<style id="zyra-auth-create-page-style-v580">
+#zyraCreatePageFromAuth{display:block;width:100%;margin:16px 0 2px;padding:14px 18px;border:1px solid #a33acb;border-radius:16px;background:linear-gradient(100deg,#351347,#24102f);color:#f5dfff;font-weight:750;font-size:15px;box-shadow:0 0 14px #a52cff22}
+#zyraCreatePageFromAuth:active{filter:brightness(1.15)}
+#zyraCreatePageFromAuth .zyra-page-plus{display:inline-grid;place-items:center;width:25px;height:25px;margin-right:8px;border-radius:50%;background:linear-gradient(135deg,#801bff,#e52ac5);font-size:20px;vertical-align:middle}
+#authCardCreatePageHint{margin:7px 0 0;text-align:center;color:#bdaaca;font-size:12px}
+</style>
+<script id="zyra-auth-create-page-v580">
+(function(){
+ if(window.__zyraAuthCreatePage580)return;window.__zyraAuthCreatePage580=true;
+ const $=id=>document.getElementById(id);
+ function addButton(){
+  const form=$('authForm');if(!form||$('zyraCreatePageFromAuth'))return;
+  const b=document.createElement('button');b.type='button';b.id='zyraCreatePageFromAuth';
+  b.innerHTML='<span class="zyra-page-plus">＋</span>Criar uma Página na ZYRA';
+  const hint=document.createElement('p');hint.id='authCardCreatePageHint';hint.textContent='Cria uma Página para a tua marca, projeto ou comunidade.';
+  form.insertAdjacentElement('afterend',b);b.insertAdjacentElement('afterend',hint);
+  b.addEventListener('click',()=>{
+   try{sessionStorage.setItem('zyra_pending_create_page','1')}catch(e){}
+   if(window.currentUser){openCreatePage();return;}
+   if(typeof window.setAuthMode==='function')window.setAuthMode('register');
+   else if(typeof window.toggleAuthMode==='function')window.toggleAuthMode();
+   const sub=$('authSubtitle');if(sub)sub.textContent='Cria primeiro a tua conta pessoal. Depois abriremos a criação da tua Página.';
+   const err=$('authError');if(err)err.textContent='';
+   $('authName')?.focus();
+  });
+ }
+ function pending(){try{return sessionStorage.getItem('zyra_pending_create_page')==='1'}catch(e){return false}}
+ function openCreatePage(){
+  try{sessionStorage.removeItem('zyra_pending_create_page')}catch(e){}
+  if(typeof window.go==='function')window.go('pages');
+  setTimeout(()=>{
+   if(typeof window.openZYRAPageCreateForm==='function')window.openZYRAPageCreateForm();
+   else if(typeof window.toast==='function')window.toast('A área de criação de Páginas ainda não terminou de carregar. Abre Páginas e toca em Criar Página.');
+  },120);
+ }
+ const oldEnter=window.enterZYRA;
+ if(typeof oldEnter==='function'&&!oldEnter.__zyraV580){
+  const wrapped=async function(){const result=await oldEnter.apply(this,arguments);if(pending())setTimeout(openCreatePage,180);return result};
+  wrapped.__zyraV580=true;window.enterZYRA=wrapped;
+ }
+ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',addButton,{once:true});else addButton();
+ const obs=new MutationObserver(addButton);obs.observe(document.body,{childList:true,subtree:true});
+})();
+</script>"""
+HTML = HTML.replace('</body></html>', _ZYRA_V580_AUTH_CREATE_PAGE + '</body></html>', 1)
+HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.80</title>', HTML, count=1)
+
+
+
 if __name__ == "__main__":
     init_db()
     print("\\nZYRA V5.23.77 iniciada!")
@@ -8566,3 +8637,4 @@ if __name__ == "__main__":
         ThreadingHTTPServer((HOST, PORT), ZYRAHandler).serve_forever()
     except KeyboardInterrupt:
         print("\\nServidor ZYRA encerrado.")
+
