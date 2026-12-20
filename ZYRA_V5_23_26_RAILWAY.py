@@ -8431,6 +8431,127 @@ HTML = HTML.replace("</body></html>", _ZYRA_V52377_MARKETPLACE + "</body></html>
 HTML = HTML.replace("</body></html>", '\n<style id="zyra-marketplace-design-v52380">\n#market.zyra-marketplace{padding:14px 14px 110px!important;max-width:760px;margin:0 auto}\n#market .zyra-market-head{display:flex;align-items:center;gap:13px;margin:6px 0 20px}\n#market .zyra-market-bag{width:68px;height:68px;flex:0 0 68px;border-radius:20px;background:linear-gradient(145deg,#8b20ff,#ed35c7);display:grid;place-items:center;color:#fff;font-size:0;box-shadow:0 8px 24px #9b18ff35;position:relative}\n#market .zyra-market-bag:before{content:"";width:27px;height:25px;border:3px solid white;border-radius:5px;display:block;position:absolute;top:25px}\n#market .zyra-market-bag:after{content:"";width:13px;height:11px;border:3px solid white;border-bottom:0;border-radius:12px 12px 0 0;position:absolute;top:15px}\n#market .zyra-market-head h2{font-size:23px;line-height:1.15;margin:0 0 5px;font-weight:800;color:#fff}\n#market .zyra-market-head p{margin:0;color:#d5c4df;font-size:14px}\n#market .zyra-market-actions{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;margin:0 0 17px}\n#market .zyra-market-action{min-width:0;min-height:104px;border:1px solid #57306d;border-radius:17px;background:linear-gradient(155deg,#21132c,#170d20);color:#f8efff;padding:12px 5px 10px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:9px;font-size:13px;line-height:1.25;font-weight:600}\n#market .zyra-market-action span{font-size:29px;line-height:1;color:#c72bfa;font-weight:900}\n#market .zyra-market-action:active{transform:scale(.98)}\n#market .zyra-market-search{display:flex;gap:9px;margin:0 0 14px}\n#market .zyra-market-search input{height:52px;border-radius:14px;padding:0 15px;background:#1b1125;border:1px solid #56306a;color:#fff;font-size:15px}\n#market .zyra-market-search input::placeholder{color:#bca9c9}\n#market .zyra-market-search button{width:54px;flex:0 0 54px;height:52px;border-radius:14px;background:#21132c;border:1px solid #56306a;color:#d99aff}\n#market .zyra-market-cats{gap:8px;padding:0 0 15px}\n#market .zyra-market-cats button{font-size:13px;font-weight:650;padding:10px 16px;background:#21132c;border-color:#4d2a60}\n#market .zyra-market-grid{gap:10px}\n#market .zyra-market-product{border-radius:16px;background:#1c1125;border-color:#4d2b60;box-shadow:0 4px 16px #0003}\n#market .zyra-market-product img,#market .zyra-market-product .no-photo{height:158px}\n#market .zyra-market-product-body{padding:10px}\n#market .zyra-market-product h3{font-size:14px;font-weight:750}\n#market .zyra-market-price{font-size:19px;color:#ed35c7}\n#market .zyra-market-location{font-size:12px}\n#market .zyra-market-product-actions button{font-size:11px;padding:9px 4px}\n#market .zyra-market-banner{margin:15px 0 5px;padding:14px;border-radius:16px;min-height:70px}\n#market .zyra-market-banner b{font-size:15px}\n#market .zyra-market-banner small{font-size:12px;display:block;margin-top:3px}\n#market .zyra-market-banner button{font-size:12px;padding:10px 13px}\n#market .zyra-market-empty{min-height:112px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;padding:20px;border-radius:16px;background:#1c1125;border:1px dashed #654077;color:#d6c2e1;font-size:14px;text-align:center}\n#market .zyra-market-empty strong{font-size:15px;color:#fff}\n#market .zyra-market-empty span{font-size:12px;color:#cbb8d7}\n#market .zyra-market-empty button{margin-top:7px;border:0;border-radius:20px;padding:10px 16px;background:linear-gradient(110deg,#8b20ff,#ed35c7);color:white;font-weight:700}\n.bottom .zyra-market-nav{min-width:0;flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;border:0!important;border-radius:25px!important;background:transparent!important;color:#f5eafa!important;padding:8px 2px!important;box-shadow:none!important}\n.bottom .zyra-market-nav .svgicon{width:25px;height:25px;stroke:currentColor;fill:none;stroke-width:1.8}\n.bottom .zyra-market-nav small{display:block!important;opacity:1!important;font-size:11px!important;line-height:1.2;color:inherit!important}\n.bottom .zyra-market-nav.active,.bottom .zyra-market-nav[aria-current="page"]{color:#d72aff!important;background:transparent!important}\n.bottom .zyra-market-nav.active .svgicon,.bottom .zyra-market-nav[aria-current="page"] .svgicon{stroke:#d72aff}\n@media(max-width:390px){#market.zyra-marketplace{padding-left:10px!important;padding-right:10px!important}#market .zyra-market-action{min-height:96px;font-size:12px}#market .zyra-market-product img,#market .zyra-market-product .no-photo{height:138px}}\n@media(min-width:650px){#market .zyra-market-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}\n</style>\n' + "</body></html>", 1)
 HTML = re.sub(r"<title>ZYRA — [^<]+</title>", "<title>ZYRA — V5.23.80</title>", HTML, count=1, flags=re.I)
 
+
+# ZYRA V5.23.81 — acabamento do Marketplace inspirado na referência visual.
+_ZYRA_V52381_MARKETPLACE_REFERENCE = r"""
+<style id="zyra-marketplace-reference-v52381">
+/* No Marketplace, manter apenas a linha principal do cabeçalho, como na referência. */
+body.zyra-market-view .top .tabs{display:none!important}
+body.zyra-market-view #market.zyra-marketplace{padding-top:18px!important;padding-bottom:118px!important;margin-top:0!important}
+body.zyra-market-view .top{padding-bottom:10px!important}
+body.zyra-market-view .topactions{display:flex;align-items:center;gap:10px}
+body.zyra-market-view .topactions .round{width:48px;height:48px;min-width:48px;border-radius:50%;background:linear-gradient(135deg,#8b20ff,#ed35c7)!important;color:#fff!important;border:0!important}
+body.zyra-market-view .topactions .zyra-market-cart{font-size:0!important;position:relative}
+body.zyra-market-view .topactions .zyra-market-cart:before{content:"";width:23px;height:17px;border:2.5px solid #fff;border-top:0;transform:skew(-9deg);position:absolute;top:14px;left:12px;border-radius:0 0 4px 4px}
+body.zyra-market-view .topactions .zyra-market-cart:after{content:"";width:5px;height:5px;background:#fff;border-radius:50%;position:absolute;left:15px;top:34px;box-shadow:14px 0 0 #fff}
+body.zyra-market-view .topactions .zyra-market-cart i{display:block;position:absolute;right:-2px;top:-3px;width:18px;height:18px;border-radius:50%;background:#f04467;color:white;font:700 11px/18px Arial;text-align:center}
+body.zyra-market-view .bottom{grid-template-columns:repeat(5,minmax(0,1fr))!important;justify-content:space-around!important}
+body.zyra-market-view .bottom>[aria-label="Pesquisar"],
+body.zyra-market-view .bottom>[aria-label="Conversas"]{display:none!important}
+body.zyra-market-view .bottom .zyra-market-friends{display:flex!important}
+body.zyra-market-view .bottom .zyra-market-nav{display:flex!important}
+body.zyra-market-view .bottom .zyraMini{display:flex!important}
+body.zyra-market-view #market .zyra-market-head{margin:0 0 18px!important;gap:13px!important}
+body.zyra-market-view #market .zyra-market-bag{width:68px!important;height:68px!important;flex:0 0 68px!important}
+body.zyra-market-view #market .zyra-market-actions{grid-template-columns:repeat(4,minmax(0,1fr))!important;gap:9px!important;margin:0 0 18px!important}
+body.zyra-market-view #market .zyra-market-action{min-height:104px!important;border-radius:17px!important;font-size:13px!important;font-weight:500!important}
+body.zyra-market-view #market .zyra-market-search{gap:9px!important;margin-bottom:14px!important}
+body.zyra-market-view #market .zyra-market-search input{height:54px!important;font-size:15px!important}
+body.zyra-market-view #market .zyra-market-search button{height:54px!important;width:56px!important;flex-basis:56px!important}
+body.zyra-market-view #market .zyra-market-cats{display:flex!important;overflow-x:auto!important;white-space:nowrap!important;gap:8px!important;padding-bottom:15px!important}
+body.zyra-market-view #market .zyra-market-cats button{flex:0 0 auto!important;border-radius:22px!important;padding:10px 16px!important;font-size:13px!important}
+body.zyra-market-view #market .zyra-market-grid{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:10px!important}
+body.zyra-market-view #market .zyra-market-product{min-width:0!important;border-radius:16px!important;overflow:hidden!important}
+body.zyra-market-view #market .zyra-market-product img,
+body.zyra-market-view #market .zyra-market-product .no-photo{height:158px!important;min-height:158px!important;object-fit:cover!important}
+body.zyra-market-view #market .zyra-market-product-body{padding:9px!important}
+body.zyra-market-view #market .zyra-market-product h3{font-size:14px!important;white-space:nowrap!important}
+body.zyra-market-view #market .zyra-market-price{font-size:19px!important}
+body.zyra-market-view #market .zyra-market-location{font-size:12px!important}
+body.zyra-market-view #market .zyra-market-product-actions button{border-radius:14px!important;min-height:36px!important}
+body.zyra-market-view #market .zyra-market-banner{min-height:70px!important;margin:15px 0 4px!important;padding:13px 14px!important;border-radius:16px!important}
+body.zyra-market-view #market .zyra-market-banner button{border-radius:22px!important;padding:10px 13px!important}
+body.zyra-market-view .db-status{display:none!important}
+@media(max-width:390px){
+ body.zyra-market-view #market.zyra-marketplace{padding-left:12px!important;padding-right:12px!important}
+ body.zyra-market-view #market .zyra-market-action{min-height:96px!important;font-size:12px!important}
+ body.zyra-market-view #market .zyra-market-product img,
+ body.zyra-market-view #market .zyra-market-product .no-photo{height:138px!important;min-height:138px!important}
+ body.zyra-market-view #market .zyra-market-product-actions{gap:4px!important}
+ body.zyra-market-view #market .zyra-market-product-actions button{font-size:10px!important}
+}
+</style>
+<script id="zyra-marketplace-reference-v52381-script">
+(function(){
+  function activateMarketLayout(){
+    var market=document.getElementById('market');
+    var active=!!(market && market.classList.contains('active'));
+    document.body.classList.toggle('zyra-market-view',active);
+    var bottom=document.querySelector('.bottom');
+    if(!bottom)return;
+    var friends=bottom.querySelector('.zyra-market-friends');
+    if(active && !friends){
+      friends=document.createElement('button');
+      friends.type='button';
+      friends.className='navbtn zyra-market-friends';
+      friends.setAttribute('aria-label','Amigos');
+      friends.innerHTML='<svg class="svgicon" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="10" cy="7" r="4"/><path d="M20 21v-2a4 4 0 0 0-3-4M16 3a4 4 0 0 1 0 8"/></svg><small>Amigos</small>';
+      friends.onclick=function(){window.go('friends',friends)};
+      var create=bottom.querySelector('.createNav');
+      bottom.insertBefore(friends,create||bottom.firstChild);
+    }
+    if(friends)friends.style.display=active?'flex':'none';
+    var actions=document.querySelector('.topactions');
+    if(actions){
+      var buttons=actions.querySelectorAll('button.round');
+      if(active && buttons.length>=3){
+        var plus=buttons[0];
+        plus.classList.add('zyra-market-cart');
+        plus.innerHTML='<i>2</i>';
+        plus.setAttribute('aria-label','Ver produtos do Marketplace');
+        plus.title='Ver produtos';
+        plus.onclick=function(){
+          if(typeof window.zyraMarketMode==='function')window.zyraMarketMode('all');
+          document.getElementById('zyraMarketGrid')?.scrollIntoView({behavior:'smooth',block:'start'});
+        };
+        actions.insertBefore(buttons[1],plus);
+      }else if(!active && buttons.length){
+        var cart=actions.querySelector('.zyra-market-cart');
+        if(cart){
+          cart.classList.remove('zyra-market-cart');
+          cart.innerHTML='＋';
+          cart.setAttribute('aria-label','Criar');
+          cart.title='';
+          cart.onclick=function(){if(typeof window.openCreate==='function')window.openCreate()};
+          actions.insertBefore(cart,actions.firstChild);
+        }
+      }
+    }
+  }
+  var oldGo=window.go;
+  if(typeof oldGo==='function'&&!oldGo.__marketReference52381){
+    var wrapped=function(id,el){
+      var result=oldGo.apply(this,arguments);
+      window.setTimeout(activateMarketLayout,0);
+      return result;
+    };
+    wrapped.__marketReference52381=true;
+    window.go=wrapped;
+  }
+  if(document.readyState==='loading'){
+    document.addEventListener('DOMContentLoaded',activateMarketLayout,{once:true});
+  }else{
+    activateMarketLayout();
+  }
+})();
+</script>
+"""
+if "</body></html>" not in HTML:
+    raise RuntimeError("Não foi encontrado o fim do HTML da ZYRA.")
+HTML = HTML.replace("</body></html>", _ZYRA_V52381_MARKETPLACE_REFERENCE + "</body></html>", 1)
+HTML = re.sub(r"<title>ZYRA — [^<]+</title>", "<title>ZYRA — V5.23.81</title>", HTML, count=1, flags=re.I)
+
+
 if __name__ == "__main__":
     init_db()
     print("\\nZYRA V5.23.80 iniciada!")
