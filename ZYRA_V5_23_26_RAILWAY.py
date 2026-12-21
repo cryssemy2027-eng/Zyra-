@@ -8552,12 +8552,274 @@ HTML = HTML.replace("</body></html>", _ZYRA_V52381_MARKETPLACE_REFERENCE + "</bo
 HTML = re.sub(r"<title>ZYRA — [^<]+</title>", "<title>ZYRA — V5.23.81</title>", HTML, count=1, flags=re.I)
 
 
+# ZYRA V5.23.82 — Conta Comercial com aprovação antes de anunciar.
+# Esta migração é aditiva: não altera nem apaga utilizadores, anúncios ou dados existentes.
+_ZYRA_V52382_INIT = init_db
+def init_db():
+    _ZYRA_V52382_INIT()
+    with connect_db() as db:
+        db.execute("""CREATE TABLE IF NOT EXISTS zyra_market_accounts(
+            user_id INTEGER PRIMARY KEY,
+            legal_name TEXT NOT NULL,
+            business_name TEXT NOT NULL,
+            nif TEXT NOT NULL,
+            phone TEXT NOT NULL,
+            contact_email TEXT NOT NULL,
+            province TEXT NOT NULL,
+            municipality TEXT NOT NULL,
+            business_type TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending',
+            submitted_at REAL NOT NULL,
+            reviewed_at REAL,
+            reviewed_by INTEGER,
+            review_note TEXT NOT NULL DEFAULT '',
+            FOREIGN KEY(user_id) REFERENCES auth_users(id) ON DELETE CASCADE
+        )""")
+        db.execute("CREATE INDEX IF NOT EXISTS idx_zyra_market_accounts_status ON zyra_market_accounts(status,submitted_at)")
+
+_ZYRA_V52382_GET = ZYRAHandler.do_GET
+def _zyra_v52382_get(self):
+    from urllib.parse import urlparse
+    parsed=urlparse(self.path)
+    if parsed.path in ('/api/social/market/account','/api/social/market/admin/applications'):
+        user=self.current_user()
+        if not user:
+            self.send_json(401,{'error':'Inicia sessão para continuar.'}); return
+        if parsed.path.endswith('/admin/applications'):
+            if not _zyra_admin_allowed(user):
+                self.send_json(403,{'error':'Acesso reservado à administração.'}); return
+            with connect_db() as db:
+                rows=db.execute("""SELECT a.user_id,a.legal_name,a.business_name,a.nif,a.phone,a.contact_email,
+                    a.province,a.municipality,a.business_type,a.status,a.submitted_at,u.name account_name,u.email account_email
+                    FROM zyra_market_accounts a JOIN auth_users u ON u.id=a.user_id
+                    WHERE a.status='pending' ORDER BY a.submitted_at ASC LIMIT 100""").fetchall()
+            self.send_json(200,{'applications':[dict(x) for x in rows]}); return
+        with connect_db() as db:
+            row=db.execute("SELECT legal_name,business_name,nif,phone,contact_email,province,municipality,business_type,status,submitted_at,review_note FROM zyra_market_accounts WHERE user_id=?",(user['id'],)).fetchone()
+        self.send_json(200,{'account':dict(row) if row else None}); return
+    return _ZYRA_V52382_GET(self)
+ZYRAHandler.do_GET=_zyra_v52382_get
+
+_ZYRA_V52382_POST = ZYRAHandler.do_POST
+def _zyra_v52382_post(self):
+    if self.path in ('/api/social/market/account','/api/social/market/review','/api/social/market/create'):
+        user=self.current_user()
+        if not user:
+            self.send_json(401,{'error':'Inicia sessão para continuar.'}); return
+        try:
+            payload=self.read_json()
+            if self.path=='/api/social/market/account':
+                legal=str(payload.get('legal_name','')).strip()[:100]
+                business=str(payload.get('business_name','')).strip()[:100]
+                nif=re.sub(r'\s+','',str(payload.get('nif',''))).upper()[:30]
+                phone=str(payload.get('phone','')).strip()[:35]
+                email=str(payload.get('contact_email','')).strip().lower()[:254]
+                province=str(payload.get('province','')).strip()[:80]
+                municipality=str(payload.get('municipality','')).strip()[:80]
+                kind=str(payload.get('business_type','')).strip()[:80]
+                if any(len(x)<2 for x in (legal,business,phone,province,municipality,kind)) or len(nif)<5 or not re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s]+',email):
+                    self.send_json(400,{'error':'Preenche todos os campos corretamente, incluindo um NIF válido e e-mail de contacto.'}); return
+                now=time.time()
+                with connect_db() as db:
+                    existing=db.execute('SELECT status FROM zyra_market_accounts WHERE user_id=?',(user['id'],)).fetchone()
+                    if existing and existing['status']=='approved':
+                        self.send_json(409,{'error':'A tua Conta Comercial já está aprovada.'}); return
+                    db.execute("""INSERT INTO zyra_market_accounts(user_id,legal_name,business_name,nif,phone,contact_email,province,municipality,business_type,status,submitted_at,reviewed_at,reviewed_by,review_note)
+                        VALUES(?,?,?,?,?,?,?,?,?,'pending',?,NULL,NULL,'')
+                        ON CONFLICT(user_id) DO UPDATE SET legal_name=excluded.legal_name,business_name=excluded.business_name,nif=excluded.nif,phone=excluded.phone,contact_email=excluded.contact_email,province=excluded.province,municipality=excluded.municipality,business_type=excluded.business_type,status='pending',submitted_at=excluded.submitted_at,reviewed_at=NULL,reviewed_by=NULL,review_note=''""",
+                        (user['id'],legal,business,nif,phone,email,province,municipality,kind,now))
+                self.send_json(201,{'ok':True,'status':'pending','message':'Pedido enviado para aprovação.'}); return
+            if self.path=='/api/social/market/review':
+                if not _zyra_admin_allowed(user):
+                    self.send_json(403,{'error':'Acesso reservado à administração.'}); return
+                target=int(payload.get('user_id',0)); decision=str(payload.get('decision','')).lower(); note=str(payload.get('note','')).strip()[:500]
+                if target<=0 or decision not in ('approve','reject'):
+                    self.send_json(400,{'error':'Decisão ou conta inválida.'}); return
+                status='approved' if decision=='approve' else 'rejected'
+                with connect_db() as db:
+                    cur=db.execute("UPDATE zyra_market_accounts SET status=?,reviewed_at=?,reviewed_by=?,review_note=? WHERE user_id=? AND status='pending'",(status,time.time(),user['id'],note,target))
+                    if not cur.rowcount:
+                        self.send_json(404,{'error':'Pedido pendente não encontrado.'}); return
+                self.send_json(200,{'ok':True,'status':status}); return
+            if self.path=='/api/social/market/create':
+                with connect_db() as db:
+                    account=db.execute('SELECT status FROM zyra_market_accounts WHERE user_id=?',(user['id'],)).fetchone()
+                if not account or account['status']!='approved':
+                    self.send_json(403,{'error':'Para anunciar, primeiro cria uma Conta Comercial e aguarda a aprovação.'}); return
+                title=str(payload.get('title','')).strip()[:100]; desc=str(payload.get('description','')).strip()[:1500]; category=str(payload.get('category','Outros')).strip()[:40] or 'Outros'; image=str(payload.get('image_data','')); currency=str(payload.get('currency','AOA'))
+                try: price=float(payload.get('price',0))
+                except (TypeError,ValueError):
+                    self.send_json(400,{'error':'Preço inválido.'}); return
+                if len(title)<3 or price<0 or price>1e12:
+                    self.send_json(400,{'error':'Indica um título e preço válidos.'}); return
+                if image and (not image.startswith('data:image/') or len(image)>8*1024*1024):
+                    self.send_json(400,{'error':'Fotografia inválida ou demasiado grande.'}); return
+                if currency not in ('AOA','USD','EUR'):
+                    self.send_json(400,{'error':'Moeda não suportada.'}); return
+                with connect_db() as db:
+                    cur=db.execute("INSERT INTO market_listings(seller_id,title,description,price,currency,category,image_data,created_at) VALUES(?,?,?,?,?,?,?,?)",(user['id'],title,desc,price,currency,category,image,time.time()))
+                self.send_json(201,{'ok':True,'listing_id':cur.lastrowid}); return
+        except (ValueError,TypeError) as e:
+            self.send_json(400,{'error':str(e) or 'Dados inválidos.'}); return
+    return _ZYRA_V52382_POST(self)
+ZYRAHandler.do_POST=_zyra_v52382_post
+
+_ZYRA_V52382_UI = r"""
+<style id="zyra-market-account-v52382">
+/* Ícones do Marketplace: escala uniforme e proporcional aos cartões. */
+#market .zyra-market-bag{width:56px!important;height:56px!important;flex-basis:56px!important;border-radius:17px!important}
+#market .zyra-market-bag:before{width:23px!important;height:21px!important;top:21px!important;border-width:2.5px!important}
+#market .zyra-market-bag:after{width:11px!important;height:9px!important;top:12px!important;border-width:2.5px!important}
+#market .zyra-market-action span{font-size:21px!important;line-height:1!important;height:23px;display:grid;place-items:center}
+#market .zyra-market-action{gap:7px!important}
+#market .zyra-market-account-card{margin:0 0 15px;padding:13px 14px;border:1px solid #523064;border-radius:16px;background:linear-gradient(145deg,#21132c,#170d20);display:flex;align-items:center;gap:11px}
+#market .zyra-market-account-card .account-mark{width:38px;height:38px;flex:0 0 38px;border-radius:12px;background:linear-gradient(135deg,#8522ff,#e735c8);display:grid;place-items:center;font-size:19px}
+#market .zyra-market-account-card .account-copy{flex:1;min-width:0}
+#market .zyra-market-account-card b{display:block;font-size:13px}
+#market .zyra-market-account-card small{display:block;color:#cbb8d7;font-size:11px;margin-top:3px}
+#market .zyra-market-account-card button{border:0;border-radius:18px;padding:9px 12px;background:linear-gradient(100deg,#801bff,#e52ac5);font-size:11px;font-weight:750;white-space:nowrap}
+.zyra-market-account-modal .modal{max-height:92vh}
+.zyra-market-account-modal .field{margin:5px 0}
+.zyra-market-account-note{font-size:11px;line-height:1.45;color:#cbb8d7;padding:10px 11px;border:1px solid #5a3b6c;border-radius:12px;background:#21132c;margin:8px 0}
+.zyra-market-review-item{padding:12px 0;border-bottom:1px solid #49305a}
+.zyra-market-review-item small{display:block;color:#cbb8d7;line-height:1.5;margin:4px 0}
+.zyra-market-review-actions{display:flex;gap:8px;margin-top:8px}
+.zyra-market-review-actions button{border:0;border-radius:12px;padding:9px 12px;background:#392348}
+.zyra-market-review-actions .approve{background:linear-gradient(100deg,#6521c7,#b32ab9)}
+@media(max-width:390px){#market .zyra-market-action span{font-size:19px!important}}
+</style>
+<script id="zyra-market-account-v52382-script">
+(function(){
+ const $=id=>document.getElementById(id);
+ const escText=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ async function accountInfo(){return await window.socialRequest('/api/social/market/account')}
+ function ensureAccountModal(){
+  if($('zyraMarketAccountModal'))return;
+  document.body.insertAdjacentHTML('beforeend',`<div class="modalback zyra-market-account-modal" id="zyraMarketAccountModal" onclick="if(event.target===this)closeModal('zyraMarketAccountModal')"><div class="modal"><h2>Conta Comercial ZYRA</h2><p class="small">Preenche os dados da pessoa responsável e da loja. O pedido será analisado pela administração.</p><input class="field" id="zyraBizLegal" maxlength="100" placeholder="Nome completo do responsável"><input class="field" id="zyraBizName" maxlength="100" placeholder="Nome da loja ou empresa"><input class="field" id="zyraBizNif" maxlength="30" placeholder="NIF"><input class="field" id="zyraBizPhone" maxlength="35" placeholder="Telefone de contacto"><input class="field" id="zyraBizEmail" type="email" maxlength="254" placeholder="E-mail comercial"><input class="field" id="zyraBizProvince" maxlength="80" placeholder="Província"><input class="field" id="zyraBizMunicipality" maxlength="80" placeholder="Município"><select class="field" id="zyraBizType"><option value="">Tipo de produtos comercializados</option><option>Eletrónica</option><option>Moda e acessórios</option><option>Casa e decoração</option><option>Telemóveis</option><option>Alimentação</option><option>Outros</option></select><div class="zyra-market-account-note"><b>Verificação de identidade (BI e selfie)</b><br>Os campos de BI frente/verso e selfie capturada pela câmara serão ativados com armazenamento privado e proteção adequada. Nesta versão não recolhemos nem guardamos fotografias de documentos ou selfies. Não envies documentos reais por outros meios.</div><div class="modalactions"><button onclick="closeModal('zyraMarketAccountModal')">Cancelar</button><button class="primary" onclick="zyraSubmitMarketAccount()">Enviar para aprovação</button></div></div></div>`);
+ }
+ window.zyraOpenMarketAccount=async function(){
+  ensureAccountModal();
+  try{const r=await accountInfo();if(r.account){$('zyraBizLegal').value=r.account.legal_name||'';$('zyraBizName').value=r.account.business_name||'';$('zyraBizNif').value=r.account.nif||'';$('zyraBizPhone').value=r.account.phone||'';$('zyraBizEmail').value=r.account.contact_email||'';$('zyraBizProvince').value=r.account.province||'';$('zyraBizMunicipality').value=r.account.municipality||'';$('zyraBizType').value=r.account.business_type||'';}}
+  catch(e){window.toast?.(e.message);return}
+  $('zyraMarketAccountModal').classList.add('show');
+ };
+ window.zyraSubmitMarketAccount=async function(){
+  const payload={legal_name:$('zyraBizLegal').value,business_name:$('zyraBizName').value,nif:$('zyraBizNif').value,phone:$('zyraBizPhone').value,contact_email:$('zyraBizEmail').value,province:$('zyraBizProvince').value,municipality:$('zyraBizMunicipality').value,business_type:$('zyraBizType').value};
+  try{await window.socialRequest('/api/social/market/account','POST',payload);$('zyraMarketAccountModal').classList.remove('show');window.toast?.('Pedido enviado. Aguarda a aprovação da administração.');await refreshAccountCard();}
+  catch(e){window.toast?.(e.message||'Não foi possível enviar o pedido.')}
+ };
+ async function refreshAccountCard(){
+  const market=$('market');if(!market)return;
+  let card=$('zyraMarketAccountCard');if(!card){card=document.createElement('div');card.id='zyraMarketAccountCard';card.className='zyra-market-account-card';const actions=market.querySelector('.zyra-market-actions');if(actions)actions.insertAdjacentElement('afterend',card);}
+  try{
+   const r=await accountInfo(),a=r.account;
+   let title='Conta Comercial necessária',desc='Verifica a tua loja antes de anunciar.',btn='Criar conta';
+   if(a?.status==='pending'){title='Pedido em análise';desc='A tua Conta Comercial aguarda aprovação.';btn='Ver pedido'}
+   else if(a?.status==='approved'){title='Conta Comercial aprovada';desc='Já podes publicar produtos no Marketplace.';btn='Ver conta'}
+   else if(a?.status==='rejected'){title='Pedido não aprovado';desc=a.review_note||'Podes corrigir os dados e enviar novamente.';btn='Corrigir dados'}
+   card.innerHTML='<span class="account-mark">▣</span><span class="account-copy"><b>'+escText(title)+'</b><small>'+escText(desc)+'</small></span><button type="button" onclick="zyraOpenMarketAccount()">'+btn+'</button>';
+   if(a?.status==='approved')card.dataset.approved='1';else delete card.dataset.approved;
+  }catch(e){card.innerHTML='<span class="account-mark">▣</span><span class="account-copy"><b>Conta Comercial</b><small>Não foi possível consultar o estado agora.</small></span><button onclick="zyraOpenMarketAccount()">Abrir</button>';}
+ }
+ const oldOpen=window.openMarketCreate;
+ window.openMarketCreate=async function(){
+  try{const r=await accountInfo();if(r.account?.status==='approved'){if(typeof oldOpen==='function')oldOpen();else $('zyraMarketCreateModal')?.classList.add('show');return;}await refreshAccountCard();window.zyraOpenMarketAccount();}
+  catch(e){window.toast?.(e.message||'Não foi possível verificar a Conta Comercial.')}
+ };
+ async function loadAdminApplications(){
+  let box=$('zyraMarketAdminApplications');if(!box)return;
+  try{const r=await window.socialRequest('/api/social/market/admin/applications');const list=r.applications||[];box.innerHTML=list.length?list.map(a=>`<div class="zyra-market-review-item"><b>${escText(a.business_name)}</b><small>${escText(a.legal_name)} · ${escText(a.account_email)}<br>NIF: ${escText(a.nif)} · ${escText(a.phone)}<br>${escText(a.province)} / ${escText(a.municipality)} · ${escText(a.business_type)}</small><div class="zyra-market-review-actions"><button class="approve" onclick="zyraReviewMarketAccount(${Number(a.user_id)},'approve')">Aprovar</button><button onclick="zyraReviewMarketAccount(${Number(a.user_id)},'reject')">Rejeitar</button></div></div>`).join(''):'Não há pedidos pendentes.';}
+  catch(e){box.closest('.card')?.remove();}
+ }
+ window.zyraRefreshMarketApplications=loadAdminApplications;
+ window.zyraReviewMarketAccount=async function(id,decision){const note=decision==='reject'?(prompt('Motivo da rejeição:')||'Dados precisam de correção.'):'';try{await window.socialRequest('/api/social/market/review','POST',{user_id:id,decision,note});window.toast?.(decision==='approve'?'Conta Comercial aprovada.':'Pedido rejeitado.');loadAdminApplications();}catch(e){window.toast?.(e.message)}};
+ function setup(){
+  const market=$('market');if(market&&!$('zyraMarketAccountCard'))refreshAccountCard();
+  const admin=document.querySelector('#stats,.zyra-admin-screen,[id*="admin"]');
+  if(admin&&!$('zyraMarketAdminApplications')){const c=document.createElement('div');c.className='card';c.innerHTML='<h3>Pedidos de Conta Comercial</h3><div id="zyraMarketAdminApplications">A carregar pedidos…</div><button class="miniAction" onclick="document.getElementById(\'zyraMarketAdminApplications\').textContent=\'A atualizar…\';">Atualizar</button>';admin.appendChild(c);loadAdminApplications();}
+ }
+ const oldGo=window.go;if(typeof oldGo==='function'&&!oldGo.__marketAccount52382){const wrap=function(id,el){const v=oldGo.apply(this,arguments);if(id==='market')setTimeout(()=>{refreshAccountCard();loadAdminApplications()},0);if(id==='stats')setTimeout(loadAdminApplications,150);return v};wrap.__marketAccount52382=true;window.go=wrap;}
+ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',setup,{once:true});else setup();
+})();
+</script>
+"""
+HTML = HTML.replace("</body></html>", _ZYRA_V52382_UI + "</body></html>", 1)
+HTML = re.sub(r"<title>ZYRA — [^<]+</title>", "<title>ZYRA — V5.23.82</title>", HTML, count=1, flags=re.I)
+
+
+
+# ZYRA V5.23.83 — experiência Loops em ecrã vertical, com navegação por deslize.
+_ZYRA_V52383_LOOPS_UI = r"""
+<style id="zyra-loops-v52383">
+/* Mantém a identidade ZYRA e transforma cada Loop numa experiência vertical imersiva. */
+#loops.zyra-loops-screen{padding:0!important;margin:0!important;background:#050308;}
+#loops .zyra-loops-heading,#loops #zyraLoopStories{display:none!important;}
+#loops .zyra-loops-feed{display:flex;flex-direction:column;gap:0!important;height:calc(100svh - 174px);min-height:440px;overflow-y:auto;overscroll-behavior-y:contain;scroll-snap-type:y mandatory;scrollbar-width:none;background:#050308;}
+#loops .zyra-loops-feed::-webkit-scrollbar{display:none}
+#loops .zyra-loop-video-card{position:relative;flex:0 0 100%;height:100%;min-height:440px;margin:0!important;border:0!important;border-radius:0!important;overflow:hidden;box-shadow:none!important;background:#050308;scroll-snap-align:start;scroll-snap-stop:always;isolation:isolate;}
+#loops .zyra-loop-video-card video{position:absolute;inset:0;width:100%;height:100%;max-height:none!important;object-fit:cover;background:#050308;display:block;}
+#loops .zyra-loop-video-card:before{content:"";position:absolute;z-index:1;inset:0;pointer-events:none;background:linear-gradient(180deg,#0007 0%,transparent 17%,transparent 52%,#000b 100%);}
+#loops .zyra-loop-video-overlay{z-index:2;inset:auto 76px 16px 15px!important;padding:52px 0 12px!important;background:linear-gradient(transparent,#0000)!important;pointer-events:none;}
+#loops .zyra-loop-author{gap:9px;margin-bottom:9px;pointer-events:auto;}
+#loops .zyra-loop-author .avatar{width:43px;height:43px;flex:0 0 43px;border:2px solid #ed35c7;box-shadow:0 0 12px #a020ff77;}
+#loops .zyra-loop-author b{font-size:14px;text-shadow:0 1px 5px #000;}
+#loops .zyra-loop-caption{font-size:14px;line-height:1.42;max-height:4.3em;overflow:hidden;text-shadow:0 2px 5px #000;white-space:pre-wrap;}
+#loops .zyra-loop-side-actions{z-index:3;right:10px;bottom:112px;gap:5px;width:58px;}
+#loops .zyra-loop-side-actions button{width:48px;height:48px;border:0;border-radius:50%;background:#171020b8;box-shadow:0 2px 10px #0008;color:white;font-size:25px;backdrop-filter:blur(8px);}
+#loops .zyra-loop-side-actions button.on{color:#ff4fcf;background:#321044df;}
+#loops .zyra-loop-side-actions small{font-size:11px;font-weight:700;text-align:center;color:white;text-shadow:0 1px 4px #000;max-width:64px;line-height:1.15;margin:0 0 8px;}
+#loops .zyra-loop-tools{position:absolute;z-index:4;right:12px;top:14px;display:flex;flex-direction:column;gap:10px;}
+#loops .zyra-loop-tools button{width:39px;height:39px;border:1px solid #ffffff55;border-radius:50%;background:#100a18a8;color:#fff;font-size:18px;backdrop-filter:blur(8px);}
+#loops .zyra-loop-progress{position:absolute;z-index:4;left:0;right:0;bottom:0;height:3px;background:#ffffff35;}
+#loops .zyra-loop-progress span{display:block;width:0;height:100%;background:linear-gradient(90deg,#8b20ff,#ed35c7);}
+#loops .zyra-loop-playhint{position:absolute;z-index:3;left:50%;top:50%;transform:translate(-50%,-50%);width:62px;height:62px;border-radius:50%;display:grid;place-items:center;background:#09040e88;color:#fff;font-size:27px;opacity:0;pointer-events:none;transition:opacity .15s;}
+#loops .zyra-loop-video-card.paused .zyra-loop-playhint{opacity:1;}
+#loops .zyra-loop-follow{border:0;border-radius:20px;padding:7px 13px;background:linear-gradient(100deg,#8b20ff,#ed35c7);font-size:12px;font-weight:800;margin-left:5px;}
+#loops .zyra-loop-empty{margin:18px!important;border-radius:18px!important;}
+@media(max-width:480px){#loops .zyra-loops-feed{height:calc(100svh - 174px);}#loops .zyra-loop-video-card{min-height:400px;}#loops .zyra-loop-video-overlay{left:12px!important;right:70px!important;bottom:12px!important;}#loops .zyra-loop-side-actions{right:6px;bottom:98px;}}
+@media(min-width:650px){#loops .zyra-loops-feed{height:calc(100svh - 190px);max-width:620px;margin:0 auto;}#loops .zyra-loop-video-card{border-left:1px solid #382044!important;border-right:1px solid #382044!important;}}
+</style>
+<script id="zyra-loops-v52383-script">
+(function(){
+ const byId=id=>document.getElementById(id);
+ const safe=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ let observer=null;
+ function kindOf(x){return x.page_id?'page':'user'}
+ function followButton(x){
+  if(x.page_id)return `<button class="zyra-loop-follow" onclick="followZYRAPage530(${Number(x.page_id)},${x.following? 'false':'true'})">${x.following?'A seguir':'Seguir'}</button>`;
+  if(Number(window.currentUser?.id)===Number(x.user_id))return '';
+  return `<button class="zyra-loop-follow" onclick="followZYRAUser530(${Number(x.user_id||0)},${x.following?'false':'true'})">${x.following?'A seguir':'Seguir'}</button>`;
+ }
+ function loopCard(x){const id=Number(x.id),kind=kindOf(x),avatar=x.avatar?`<img src="${safe(x.avatar)}" alt="">`:safe((x.name||'Z').slice(0,1).toUpperCase());
+  return `<article class="zyra-loop-video-card" data-loop-kind="${kind}" data-loop-id="${id}">
+   <video playsinline webkit-playsinline preload="metadata" muted loop src="${safe(x.video_data)}" onclick="zyraToggleLoopPlayback52383(this)" onplay="markZYRALoopSeen530(${id},'${kind}')" ontimeupdate="zyraUpdateLoopProgress52383(this)"></video>
+   <div class="zyra-loop-playhint">▶</div>
+   <div class="zyra-loop-tools"><button title="Som" onclick="zyraToggleLoopSound52383(this)">🔇</button><button title="Ecrã inteiro" onclick="zyraFullscreenLoop52383(this)">⛶</button></div>
+   <div class="zyra-loop-video-overlay"><div class="zyra-loop-author"><span class="avatar">${avatar}</span><span style="min-width:0"><b>${safe(x.name||x.page_name||'ZYRA')}</b><small class="small" style="display:block">${safe(x.time||'')} · 🌐 Público</small></span>${followButton(x)}</div><div class="zyra-loop-caption">${safe(x.caption||'')}</div></div>
+   <div class="zyra-loop-side-actions"><button class="${x.my_reaction?'on':''}" aria-label="Gostar" onclick="reactZYRALoop530(${id},'${kind}',this)">${x.my_reaction||'♡'}</button><small>${Number(x.reaction_count||0)} Gostos</small><button aria-label="Comentários" onclick="commentZYRALoop530(${id},'${kind}')">☏</button><small>${Number(x.comment_count||0)} Comentários</small><button aria-label="Partilhar" onclick="shareZYRALoop530(${id})">➦</button><small>Partilhar</small></div>
+   <div class="zyra-loop-progress"><span></span></div></article>`;
+ }
+ function activateVisible(){if(!observer)return;document.querySelectorAll('#zyraLoopsFeed .zyra-loop-video-card video').forEach(v=>{if(v.dataset.visible==='1'){v.play().catch(()=>{});}else{v.pause();}})}
+ function setupObserver(){if(observer)observer.disconnect();const root=byId('zyraLoopsFeed');if(!root||!('IntersectionObserver'in window))return;observer=new IntersectionObserver(entries=>{entries.forEach(e=>{const v=e.target.querySelector('video');if(!v)return;if(e.isIntersecting&&e.intersectionRatio>=.65){v.dataset.visible='1';v.play().catch(()=>{});}else{v.dataset.visible='0';v.pause();}});},{root,threshold:[.2,.65,.9]});root.querySelectorAll('.zyra-loop-video-card').forEach(c=>observer.observe(c));}
+ window.loadZYRALoops530=async function(){const feed=byId('zyraLoopsFeed'),rail=byId('zyraLoopStories');if(!feed)return;feed.innerHTML='<div class="empty zyra-loop-empty">A carregar vídeos…</div>';try{const r=await window.socialRequest('/api/social/loops/feed');const items=r.loops||[];if(rail)rail.innerHTML='';feed.innerHTML=items.length?items.map(loopCard).join(''):'<div class="empty zyra-loop-empty">Ainda não há Loops para mostrar.<br><br>Segue pessoas e Páginas ou publica o primeiro vídeo da comunidade.</div>';setupObserver();}catch(e){feed.innerHTML=`<div class="empty zyra-loop-empty">${safe(e.message||'Não foi possível carregar os Loops.')}</div>`;}};
+ window.zyraToggleLoopPlayback52383=function(v){if(v.paused){v.play().catch(()=>{});v.closest('.zyra-loop-video-card')?.classList.remove('paused');}else{v.pause();v.closest('.zyra-loop-video-card')?.classList.add('paused');}};
+ window.zyraToggleLoopSound52383=function(btn){const v=btn.closest('.zyra-loop-video-card')?.querySelector('video');if(!v)return;v.muted=!v.muted;btn.textContent=v.muted?'🔇':'🔊';if(!v.paused)v.play().catch(()=>{});};
+ window.zyraFullscreenLoop52383=function(btn){const card=btn.closest('.zyra-loop-video-card'),v=card?.querySelector('video');if(!v)return;const el=card.requestFullscreen?card:v;if(el.requestFullscreen)el.requestFullscreen().catch(()=>{});else if(v.webkitEnterFullscreen)v.webkitEnterFullscreen();};
+ window.zyraUpdateLoopProgress52383=function(v){const bar=v.closest('.zyra-loop-video-card')?.querySelector('.zyra-loop-progress span');if(bar&&v.duration)bar.style.width=(v.currentTime/v.duration*100)+'%';};
+ const oldGo=window.go; if(typeof oldGo==='function'&&!oldGo.__zyraLoops52383){const wrapped=function(id,el){const result=oldGo.apply(this,arguments);if(id==='loops')setTimeout(()=>window.loadZYRALoops530(),60);return result;};wrapped.__zyraLoops52383=true;window.go=wrapped;}
+ document.addEventListener('visibilitychange',()=>{if(document.hidden)document.querySelectorAll('#zyraLoopsFeed video').forEach(v=>v.pause());else activateVisible();});
+})();
+</script>
+"""
+HTML = HTML.replace("</body></html>", _ZYRA_V52383_LOOPS_UI + "</body></html>", 1)
+HTML = re.sub(r"<title>ZYRA — [^<]+</title>", "<title>ZYRA — V5.23.83</title>", HTML, count=1, flags=re.I)
+
 if __name__ == "__main__":
     init_db()
-    print("\\nZYRA V5.23.80 iniciada!")
+    print("\\nZYRA V5.23.83 iniciada!")
     print("Base de dados:", DB_PATH)
     print(f"Servidor pronto em {HOST}:{PORT}")
-    print("A identidade da Página, Feed e Stories está ativa nesta versão.")
+    print("Conta Comercial e aprovação do Marketplace estão ativas nesta versão.")
     print("NOTA: mantém um Volume persistente no Railway para preservar a base de dados.")
     try:
         ThreadingHTTPServer((HOST, PORT), ZYRAHandler).serve_forever()
