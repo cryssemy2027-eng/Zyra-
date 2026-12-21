@@ -4477,7 +4477,7 @@ def _zyra_v530_get(self):
         if not user: self.send_json(401,{'error':'Inicia sessão para continuar.'}); return
         with connect_db() as db:
             if route == '/api/social/loops/feed':
-                rows=db.execute("""SELECT l.id,l.user_id,l.caption,l.video_data,l.mime_type,l.created_at,u.name,
+                rows=db.execute("""SELECT l.id,l.user_id,l.caption,l.video_data,l.mime_type,l.created_at,l.title,l.tags,l.cover_data,u.name,
                   (SELECT state_json FROM user_states s WHERE s.user_id=u.id) profile_state,
                   0 AS page_id,'' AS page_name,
                   EXISTS(SELECT 1 FROM social_loop_seen v WHERE v.user_id=? AND v.loop_id=l.id) seen
@@ -4487,18 +4487,20 @@ def _zyra_v530_get(self):
                 result=[]
                 for row in rows:
                     item=dict(row)
+                    item['following']=bool(db.execute('SELECT 1 FROM social_follows WHERE follower_id=? AND target_user_id=?',(user['id'],item['user_id'])).fetchone())
+                    item['is_owner']=int(item['user_id'])==int(user['id'])
                     try: item['avatar']=json.loads(item.pop('profile_state') or '{}').get('avatar','')
                     except Exception: item['avatar']=''
                     item['time']=time.strftime('%d/%m/%Y %H:%M',time.localtime(item['created_at']))
                     item['new_loop']=not bool(item['seen'])
                     result.append(item)
-                page_rows=db.execute("""SELECT l.id,l.page_id,l.caption,l.video_data,l.mime_type,l.created_at,p.name,
+                page_rows=db.execute("""SELECT l.id,l.page_id,l.caption,l.video_data,l.mime_type,l.created_at,l.title,l.tags,l.cover_data,p.name,
                   p.avatar, p.owner_id, EXISTS(SELECT 1 FROM zyra_page_loop_seen v WHERE v.user_id=? AND v.loop_id=l.id) seen
                   FROM zyra_page_loops l JOIN zyra_pages p ON p.id=l.page_id
                   WHERE l.page_id IN (SELECT page_id FROM zyra_page_follows WHERE user_id=?) OR p.owner_id=?
                   ORDER BY l.created_at DESC LIMIT 40""",(user['id'],user['id'],user['id'])).fetchall()
                 for row in page_rows:
-                    item=dict(row); item['user_id']=None; item['page_name']=item.pop('name'); item['name']=item['page_name']; item['new_loop']=not bool(item['seen']); item['time']=time.strftime('%d/%m/%Y %H:%M',time.localtime(item['created_at'])); result.append(item)
+                    item=dict(row); item['following']=bool(db.execute('SELECT 1 FROM zyra_page_follows WHERE user_id=? AND page_id=?',(user['id'],item['page_id'])).fetchone()); item['is_owner']=int(item['owner_id'])==int(user['id']); item['user_id']=None; item['page_name']=item.pop('name'); item['name']=item['page_name']; item['new_loop']=not bool(item['seen']); item['time']=time.strftime('%d/%m/%Y %H:%M',time.localtime(item['created_at'])); result.append(item)
                 result.sort(key=lambda x:x['created_at'],reverse=True)
                 # Indicador por perfil/página seguida: verde somente se houver Loop ainda não visto.
                 indicators=[]
@@ -8787,7 +8789,7 @@ _ZYRA_V52383_LOOPS_UI = r"""
  function kindOf(x){return x.page_id?'page':'user'}
  function followButton(x){
   if(x.page_id)return `<button class="zyra-loop-follow" onclick="followZYRAPage530(${Number(x.page_id)},${x.following? 'false':'true'})">${x.following?'A seguir':'Seguir'}</button>`;
-  if(Number(window.currentUser?.id)===Number(x.user_id))return '';
+  if(Number((typeof currentUser!=='undefined'?currentUser?.id:0))===Number(x.user_id))return '';
   return `<button class="zyra-loop-follow" onclick="followZYRAUser530(${Number(x.user_id||0)},${x.following?'false':'true'})">${x.following?'A seguir':'Seguir'}</button>`;
  }
  function loopCard(x){const id=Number(x.id),kind=kindOf(x),avatar=x.avatar?`<img src="${safe(x.avatar)}" alt="">`:safe((x.name||'Z').slice(0,1).toUpperCase());
@@ -8814,12 +8816,212 @@ _ZYRA_V52383_LOOPS_UI = r"""
 HTML = HTML.replace("</body></html>", _ZYRA_V52383_LOOPS_UI + "</body></html>", 1)
 HTML = re.sub(r"<title>ZYRA — [^<]+</title>", "<title>ZYRA — V5.23.83</title>", HTML, count=1, flags=re.I)
 
+
+# ============================================================
+# ZYRA V5.23.84 — Loops: comentários em painel, partilha real,
+# identidade do autor e acabamento dos controlos.
+# ============================================================
+_ZYRA_V52384_LOOPS_UX = r"""
+<style id="zyra-loops-v52384-style">
+#loops #zyraLoopsFeed{padding-bottom:8px}
+#loops .zyra-loop-video-card{min-height:0;height:100%;}
+#loops .zyra-loop-side-actions{width:66px;right:9px;bottom:clamp(112px,15vh,150px);gap:3px}
+#loops .zyra-loop-side-actions button{width:50px;height:50px;display:grid;place-items:center;font-size:25px;border:1px solid #ffffff26;background:rgba(18,10,28,.76)}
+#loops .zyra-loop-side-actions button:active{transform:scale(.92)}
+#loops .zyra-loop-side-actions small{font-size:10px;margin:0 0 8px;max-width:66px;white-space:nowrap}
+#loops .zyra-loop-author{align-items:center;flex-wrap:wrap}
+#loops .zyra-loop-author .zyra-loop-follow{flex:0 0 auto}
+#loops .zyra-loop-caption{overflow-wrap:anywhere}
+#loops #dbStatus{display:none!important}
+.zyra-loop-modal-back{position:fixed;inset:0;z-index:9999;background:#000b;display:none;align-items:flex-end;justify-content:center;padding:0}
+.zyra-loop-modal-back.show{display:flex}
+.zyra-loop-modal{width:min(100%,640px);max-height:min(78dvh,720px);display:flex;flex-direction:column;background:#170d22;border:1px solid #63317a;border-radius:24px 24px 0 0;box-shadow:0 -10px 35px #0009;padding:16px 15px calc(14px + env(safe-area-inset-bottom))}
+.zyra-loop-modal-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-bottom:12px;border-bottom:1px solid #482452}
+.zyra-loop-modal-head h3{margin:0;font-size:18px}
+.zyra-loop-modal-close{width:36px;height:36px;border:0;border-radius:50%;background:#30203c;color:#fff;font-size:21px}
+.zyra-loop-comments-list{overflow:auto;min-height:100px;padding:8px 0;flex:1}
+.zyra-loop-comment{display:flex;gap:10px;padding:10px 2px;border-bottom:1px solid #ffffff12}
+.zyra-loop-comment-avatar{width:36px;height:36px;flex:0 0 36px;border-radius:50%;display:grid;place-items:center;overflow:hidden;background:linear-gradient(135deg,#8120ff,#ed35c7);font-weight:800}
+.zyra-loop-comment-avatar img{width:100%;height:100%;object-fit:cover}
+.zyra-loop-comment-body{min-width:0;flex:1}
+.zyra-loop-comment-body b{font-size:13px}.zyra-loop-comment-body small{display:block;color:#bdaaca;font-size:10px;margin:2px 0 4px}.zyra-loop-comment-body p{margin:0;font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere}
+.zyra-loop-comment-form{display:flex;gap:8px;padding-top:10px;border-top:1px solid #482452}
+.zyra-loop-comment-form textarea{flex:1;min-width:0;min-height:44px;max-height:100px;resize:vertical;background:#0e0815;color:#fff;border:1px solid #58366b;border-radius:15px;padding:11px;font:inherit}
+.zyra-loop-comment-form button,.zyra-loop-share-copy{border:0;border-radius:15px;padding:0 16px;background:linear-gradient(110deg,#8120ff,#ed35c7);font-weight:800;color:white}
+.zyra-loop-share-url{width:100%;padding:12px;background:#0e0815;border:1px solid #58366b;border-radius:12px;color:#fff;margin:12px 0;overflow-wrap:anywhere}
+.zyra-loop-share-copy{width:100%;min-height:44px}
+@media(max-width:480px){#loops .zyra-loop-side-actions{right:5px;bottom:clamp(108px,14vh,136px)}#loops .zyra-loop-video-overlay{right:76px!important}}
+</style>
+<div class="zyra-loop-modal-back" id="zyraLoopCommentsModal" onclick="if(event.target===this)closeZYRALoopModal584()"><section class="zyra-loop-modal"><header class="zyra-loop-modal-head"><h3>Comentários</h3><button class="zyra-loop-modal-close" onclick="closeZYRALoopModal584()" aria-label="Fechar">×</button></header><div class="zyra-loop-comments-list" id="zyraLoopCommentsList584"><div class="empty">A carregar comentários…</div></div><form class="zyra-loop-comment-form" onsubmit="sendZYRALoopComment584(event)"><textarea id="zyraLoopCommentText584" maxlength="1000" placeholder="Escreve um comentário…" required></textarea><button type="submit">Enviar</button></form></section></div>
+<div class="zyra-loop-modal-back" id="zyraLoopShareModal584" onclick="if(event.target===this)closeZYRALoopModal584()"><section class="zyra-loop-modal"><header class="zyra-loop-modal-head"><h3>Partilhar Loop</h3><button class="zyra-loop-modal-close" onclick="closeZYRALoopModal584()" aria-label="Fechar">×</button></header><p class="small">Partilha este vídeo com outras pessoas.</p><div class="zyra-loop-share-url" id="zyraLoopShareUrl584"></div><button class="zyra-loop-share-copy" onclick="copyZYRALoopShare584()">Copiar ligação</button></section></div>
+<script id="zyra-loops-v52384-script">
+(function(){
+ const $=id=>document.getElementById(id);
+ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ let activeCommentLoop584=null,activeShareUrl584='';
+ function loopKind(x){return x.page_id?'page':'user'}
+ function authorFollow(x){
+  if(x.page_id){if(Number(x.owner_id)===Number((typeof currentUser!=='undefined'?currentUser?.id:0)))return '';return `<button class="zyra-loop-follow" onclick="followZYRAPage530(${Number(x.page_id)},${x.following?'false':'true'})">${x.following?'A seguir':'Seguir'}</button>`}
+  if(Number(x.user_id)===Number((typeof currentUser!=='undefined'?currentUser?.id:0)))return '';
+  return `<button class="zyra-loop-follow" onclick="followZYRAUser530(${Number(x.user_id||0)},${x.following?'false':'true'})">${x.following?'A seguir':'Seguir'}</button>`;
+ }
+ function renderCard(x){const id=Number(x.id),kind=loopKind(x),avatar=x.avatar?`<img src="${esc(x.avatar)}" alt="">`:esc((x.name||'Z').slice(0,1).toUpperCase());
+  return `<article class="zyra-loop-video-card" data-loop-kind="${kind}" data-loop-id="${id}">
+   <video playsinline webkit-playsinline preload="metadata" muted loop src="${esc(x.video_data)}" onclick="zyraToggleLoopPlayback52383(this)" onplay="markZYRALoopSeen530(${id},'${kind}')" ontimeupdate="zyraUpdateLoopProgress52383(this)" onerror="this.closest('.zyra-loop-video-card')?.classList.add('video-error')"></video>
+   <div class="zyra-loop-playhint">▶</div>
+   <div class="zyra-loop-tools"><button title="Som" aria-label="Ativar ou desativar som" onclick="zyraToggleLoopSound52383(this)">🔇</button><button title="Ecrã inteiro" aria-label="Ecrã inteiro" onclick="zyraFullscreenLoop52383(this)">⛶</button></div>
+   <div class="zyra-loop-video-overlay"><div class="zyra-loop-author"><span class="avatar">${avatar}</span><span style="min-width:0"><b>${esc(x.name||x.page_name||'ZYRA')}</b><small class="small" style="display:block">${esc(x.time||'')} · 🌐 Público</small></span>${authorFollow(x)}</div><div class="zyra-loop-caption">${esc(x.caption||'')}</div></div>
+   <div class="zyra-loop-side-actions"><button class="${x.my_reaction?'on':''}" aria-label="Gostar" onclick="reactZYRALoop530(${id},'${kind}',this)">${x.my_reaction?'❤️':'♡'}</button><small>${Number(x.reaction_count||0)} Gostos</small><button aria-label="Comentários" title="Comentários" onclick="openZYRALoopComments584(${id},'${kind}')">💬</button><small>${Number(x.comment_count||0)} Comentários</small><button aria-label="Partilhar" title="Partilhar" onclick="shareZYRALoop530(${id},'${kind}')">↗</button><small>Partilhar</small></div>
+   <div class="zyra-loop-progress"><span></span></div></article>`;
+ }
+ window.loadZYRALoops530=async function(){const feed=$('zyraLoopsFeed'),rail=$('zyraLoopStories');if(!feed)return;feed.innerHTML='<div class="empty zyra-loop-empty">A carregar vídeos…</div>';try{const r=await window.socialRequest('/api/social/loops/feed');const items=r.loops||[];if(rail)rail.innerHTML='';feed.innerHTML=items.length?items.map(renderCard).join(''):'<div class="empty zyra-loop-empty">Ainda não há Loops para mostrar.<br><br>Segue pessoas e Páginas ou publica o primeiro vídeo da comunidade.</div>';if(typeof window.setupZYRALoops584==='function')window.setupZYRALoops584();else{const root=feed;if('IntersectionObserver'in window){if(window.zyraLoopsObserver584)window.zyraLoopsObserver584.disconnect();window.zyraLoopsObserver584=new IntersectionObserver(es=>es.forEach(e=>{const v=e.target.querySelector('video');if(!v)return;if(e.isIntersecting&&e.intersectionRatio>=.65){v.play().catch(()=>{});}else v.pause()}),{root,threshold:[.2,.65,.9]});root.querySelectorAll('.zyra-loop-video-card').forEach(c=>window.zyraLoopsObserver584.observe(c));}}}catch(e){feed.innerHTML=`<div class="empty">${esc(e.message||'Não foi possível carregar os Loops.')}</div>`}};
+ window.openZYRALoopComments584=async function(id,kind){activeCommentLoop584={id:Number(id),kind};const modal=$('zyraLoopCommentsModal'),list=$('zyraLoopCommentsList584');if(!modal||!list)return;modal.classList.add('show');list.innerHTML='<div class="empty">A carregar comentários…</div>';try{const r=await socialRequest('/api/social/loops/comments?loop_id='+Number(id)+'&kind='+encodeURIComponent(kind));const comments=r.comments||[];list.innerHTML=comments.length?comments.map(c=>`<div class="zyra-loop-comment"><span class="zyra-loop-comment-avatar">${c.avatar?`<img src="${esc(c.avatar)}" alt="">`:esc((c.name||'Z').slice(0,1).toUpperCase())}</span><div class="zyra-loop-comment-body"><b>${esc(c.name||'Utilizador')}</b><small>${esc(c.time||'')}</small><p>${esc(c.body||'')}</p></div></div>`).join(''):'<div class="empty">Ainda não há comentários. Sê o primeiro a comentar!</div>';list.scrollTop=list.scrollHeight;$('zyraLoopCommentText584')?.focus()}catch(e){list.innerHTML=`<div class="empty">${esc(e.message||'Não foi possível carregar os comentários.')}</div>`}};
+ window.sendZYRALoopComment584=async function(ev){ev.preventDefault();const input=$('zyraLoopCommentText584'),text=(input?.value||'').trim();if(!text||!activeCommentLoop584)return;const btn=ev.submitter;if(btn)btn.disabled=true;try{const a=activeCommentLoop584;await socialRequest('/api/social/loops/comment','POST',{loop_id:a.id,kind:a.kind,text});input.value='';await window.openZYRALoopComments584(a.id,a.kind);const card=document.querySelector(`[data-loop-id="${a.id}"]`);const small=card?.querySelectorAll('.zyra-loop-side-actions small')?.[1];if(small){const n=Number((small.textContent.match(/[0-9]+/)||['0'])[0])+1;small.textContent=n+' Comentários'} }catch(e){if(typeof toast==='function')toast(e.message||'Não foi possível publicar o comentário.')}finally{if(btn)btn.disabled=false}};
+ window.closeZYRALoopModal584=function(){$('zyraLoopCommentsModal')?.classList.remove('show');$('zyraLoopShareModal584')?.classList.remove('show');activeCommentLoop584=null};
+ window.shareZYRALoop530=async function(id,kind='user'){const url=location.origin+'/#loop-'+Number(id);const card=document.querySelector(`[data-loop-id="${Number(id)}"]`);const caption=card?.querySelector('.zyra-loop-caption')?.textContent||'Vê este Loop na ZYRA!';if(navigator.share){try{await navigator.share({title:'ZYRA Loops',text:caption,url});return}catch(e){if(e&&e.name==='AbortError')return}}activeShareUrl584=url;$('zyraLoopShareUrl584').textContent=url;$('zyraLoopShareModal584')?.classList.add('show')};
+ window.copyZYRALoopShare584=async function(){try{if(navigator.clipboard&&window.isSecureContext)await navigator.clipboard.writeText(activeShareUrl584);else{const t=document.createElement('textarea');t.value=activeShareUrl584;document.body.appendChild(t);t.select();document.execCommand('copy');t.remove()}if(typeof toast==='function')toast('Ligação copiada.');window.closeZYRALoopModal584()}catch(e){if(typeof toast==='function')toast('Não foi possível copiar a ligação.')}};
+ document.addEventListener('visibilitychange',()=>{if(document.hidden){document.querySelectorAll('#zyraLoopsFeed video').forEach(v=>v.pause());return}const feed=$('zyraLoopsFeed');if(!feed)return;const cards=[...feed.querySelectorAll('.zyra-loop-video-card')];let best=null,bestRatio=0;for(const card of cards){const r=card.getBoundingClientRect(),visible=Math.max(0,Math.min(r.bottom,innerHeight)-Math.max(r.top,0)),ratio=visible/Math.max(1,r.height);if(ratio>bestRatio){bestRatio=ratio;best=card}}cards.forEach(c=>{const v=c.querySelector('video');if(!v)return;if(c===best&&bestRatio>.55)v.play().catch(()=>{});else v.pause()})});
+ document.addEventListener('keydown',e=>{if(e.key==='Escape')window.closeZYRALoopModal584()});
+})();
+</script>
+"""
+HTML = HTML.replace("</body></html>", _ZYRA_V52384_LOOPS_UX + "</body></html>", 1)
+HTML = re.sub(r"<title>ZYRA — [^<]+</title>", "<title>ZYRA — V5.23.84</title>", HTML, count=1, flags=re.I)
+
+
+# ============================================================
+# ZYRA V5.23.85 — LOOPS COMPLETO
+# Publicação estruturada, metadados, edição/remoção do proprietário,
+# privacidade, capa, hashtags e experiência de publicação.
+# Migração aditiva: não elimina nem reescreve Loops existentes.
+# ============================================================
+_ZYRA_V585_INIT_PREV = init_db
+def init_db():
+    _ZYRA_V585_INIT_PREV()
+    with connect_db() as db:
+        for table in ('social_loops','zyra_page_loops'):
+            cols={r['name'] for r in db.execute(f'PRAGMA table_info({table})').fetchall()}
+            for name,decl in (('title',"TEXT NOT NULL DEFAULT ''"),('tags',"TEXT NOT NULL DEFAULT ''"),('cover_data',"TEXT NOT NULL DEFAULT ''")):
+                if name not in cols:
+                    db.execute(f'ALTER TABLE {table} ADD COLUMN {name} {decl}')
+
+# As consultas do feed são estendidas abaixo para devolver os metadados novos.
+
+_ZYRA_V585_POST_PREV = ZYRAHandler.do_POST
+def _zyra_v585_post(self):
+    if self.path in ('/api/social/loops','/api/social/pages/loop','/api/social/loops/edit','/api/social/loops/delete'):
+        user=self.current_user()
+        if not user:
+            self.send_json(401,{'error':'Inicia sessão para continuar.'}); return
+        try: data=self.read_json()
+        except Exception as e:
+            self.send_json(400,{'error':str(e)}); return
+        now=time.time()
+        try:
+            with connect_db() as db:
+                if self.path.endswith('/edit') or self.path.endswith('/delete'):
+                    lid=int(data.get('loop_id',0)); kind='page' if data.get('kind')=='page' else 'user'
+                    table='zyra_page_loops' if kind=='page' else 'social_loops'
+                    row=db.execute(f'SELECT * FROM {table} WHERE id=?',(lid,)).fetchone()
+                    if not row:
+                        self.send_json(404,{'error':'Loop não encontrado.'}); return
+                    if kind=='user':
+                        allowed=int(row['user_id'])==int(user['id'])
+                    else:
+                        allowed=bool(db.execute("SELECT 1 FROM zyra_page_members WHERE page_id=? AND user_id=? AND role IN ('admin','editor')",(row['page_id'],user['id'])).fetchone())
+                    if not allowed:
+                        self.send_json(403,{'error':'Só o proprietário ou gestor autorizado pode gerir este Loop.'}); return
+                    if self.path.endswith('/delete'):
+                        db.execute(f'DELETE FROM {table} WHERE id=?',(lid,))
+                        self.send_json(200,{'ok':True,'deleted':True}); return
+                    title=str(data.get('title','')).strip()[:100]
+                    caption=str(data.get('caption','')).strip()[:1000]
+                    tags=str(data.get('tags','')).strip()[:500]
+                    audience=str(data.get('audience','public'))
+                    if audience not in ('public','friends','private'): audience='public'
+                    db.execute(f'UPDATE {table} SET title=?,caption=?,tags=?'+(', audience=?' if kind=='user' else '')+' WHERE id=?',
+                               (title,caption,tags,audience,lid) if kind=='user' else (title,caption,tags,lid))
+                    self.send_json(200,{'ok':True}); return
+
+                title=str(data.get('title','')).strip()[:100]
+                caption=str(data.get('caption','')).strip()[:1000]
+                tags=str(data.get('tags','')).strip()[:500]
+                cover=str(data.get('cover_data',''))
+                video=str(data.get('video',''))
+                mime=str(data.get('mime_type','video/mp4')).lower()
+                audience=str(data.get('audience','public'))
+                if audience not in ('public','friends','private'): audience='public'
+                if mime not in ('video/mp4','video/webm','video/quicktime') or not video.startswith('data:'+mime+';base64,'):
+                    self.send_json(400,{'error':'Vídeo inválido. Usa MP4, WebM ou MOV.'}); return
+                if len(video.encode('utf-8'))>12*1024*1024:
+                    self.send_json(400,{'error':'O vídeo excede o limite atual de 9 MB.'}); return
+                if cover and (not cover.startswith('data:image/') or len(cover.encode('utf-8'))>450*1024):
+                    self.send_json(400,{'error':'A capa deve ser uma imagem otimizada até cerca de 330 KB.'}); return
+                if not title and not caption:
+                    self.send_json(400,{'error':'Adiciona um título ou uma descrição ao Loop.'}); return
+                page_id=int(data.get('page_id') or 0)
+                if self.path=='/api/social/pages/loop' or page_id:
+                    pid=page_id or int(data.get('page_id') or 0)
+                    admin=db.execute("SELECT 1 FROM zyra_page_members WHERE page_id=? AND user_id=? AND role IN ('admin','editor')",(pid,user['id'])).fetchone()
+                    if not admin:
+                        self.send_json(403,{'error':'Só administradores ou editores da Página podem publicar Loops.'}); return
+                    cur=db.execute('INSERT INTO zyra_page_loops(page_id,caption,video_data,mime_type,created_at,title,tags,cover_data) VALUES(?,?,?,?,?,?,?,?)',(pid,caption,video,mime,now,title,tags,cover))
+                    self.send_json(201,{'ok':True,'loop_id':cur.lastrowid}); return
+                cur=db.execute('INSERT INTO social_loops(user_id,caption,video_data,mime_type,audience,created_at,title,tags,cover_data) VALUES(?,?,?,?,?,?,?,?,?)',(user['id'],caption,video,mime,audience,now,title,tags,cover))
+                self.send_json(201,{'ok':True,'loop_id':cur.lastrowid}); return
+        except Exception as e:
+            self.send_json(400,{'error':str(e)}); return
+    return _ZYRA_V585_POST_PREV(self)
+ZYRAHandler.do_POST=_zyra_v585_post
+
+_ZYRA_V585_UI = r"""
+<style id="zyra-loops-v585-style">
+#zyraLoopComposer585{position:fixed;inset:0;z-index:10020;background:#08040ef2;display:none;align-items:flex-end;justify-content:center;padding:0}
+#zyraLoopComposer585.show{display:flex}
+.zyra585-sheet{width:min(100%,680px);max-height:94dvh;overflow:auto;background:#180e23;border:1px solid #71338e;border-radius:24px 24px 0 0;padding:17px 16px calc(20px + env(safe-area-inset-bottom));box-shadow:0 -12px 40px #000b}
+.zyra585-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}.zyra585-head h2{font-size:20px;margin:0}.zyra585-close{border:0;border-radius:50%;width:38px;height:38px;background:#30203c;color:#fff;font-size:22px}
+.zyra585-field{display:block;width:100%;margin:7px 0 12px;padding:12px 13px;border:1px solid #604071;background:#100a18;color:#fff;border-radius:13px;outline:none}.zyra585-field:focus{border-color:#d34aff;box-shadow:0 0 0 2px #a52cff30}.zyra585-label{font-size:12px;font-weight:750;color:#d9b8ef}.zyra585-row{display:grid;grid-template-columns:1fr 1fr;gap:10px}.zyra585-hint{font-size:11px;color:#bdaaca;margin:-7px 0 10px}.zyra585-file{display:block;width:100%;padding:13px;border:1px dashed #8a45a8;border-radius:14px;background:#21132f;color:#fff;margin:7px 0 12px}.zyra585-preview{width:100%;max-height:190px;object-fit:contain;background:#09050f;border-radius:13px;display:none;margin:8px 0}.zyra585-actions{display:flex;gap:9px}.zyra585-actions button{flex:1;min-height:46px;border:0;border-radius:14px;font-weight:800;background:#382447}.zyra585-actions .primary{background:linear-gradient(100deg,#801bff,#e52ac5)}
+.zyra-loop-title{font-weight:800;font-size:15px;margin:0 0 3px}.zyra-loop-tags{color:#e4a6ff;font-size:12px;margin-top:5px;overflow-wrap:anywhere}.zyra-loop-owner-tools{display:flex;gap:6px;margin-top:8px;pointer-events:auto}.zyra-loop-owner-tools button{border:1px solid #ffffff55;background:#180d27d9;color:white;border-radius:10px;padding:6px 9px;font-size:11px}
+@media(max-width:420px){.zyra585-row{grid-template-columns:1fr}}
+</style>
+<div id="zyraLoopComposer585" onclick="if(event.target===this)closeZYRALoopComposer585()"><section class="zyra585-sheet"><header class="zyra585-head"><h2 id="zyra585Heading">Criar Loop</h2><button type="button" class="zyra585-close" onclick="closeZYRALoopComposer585()">×</button></header>
+<label class="zyra585-label" for="zyra585Video">Vídeo *</label><input class="zyra585-file" id="zyra585Video" type="file" accept="video/mp4,video/webm,video/quicktime"><p class="zyra585-hint">MP4, WebM ou MOV · máximo 9 MB nesta versão.</p>
+<label class="zyra585-label" for="zyra585Title">Título</label><input class="zyra585-field" id="zyra585Title" maxlength="100" placeholder="Dá um título ao teu Loop">
+<label class="zyra585-label" for="zyra585Caption">Descrição</label><textarea class="zyra585-field" id="zyra585Caption" maxlength="1000" rows="3" placeholder="Conta à comunidade sobre este vídeo…"></textarea>
+<label class="zyra585-label" for="zyra585Tags">Hashtags</label><input class="zyra585-field" id="zyra585Tags" maxlength="500" placeholder="#ZYRA #Loops #Angola"><p class="zyra585-hint">Separa as hashtags por espaços. Também podes escrever @menções na descrição.</p>
+<div class="zyra585-row"><div><label class="zyra585-label" for="zyra585Audience">Quem pode ver?</label><select class="zyra585-field" id="zyra585Audience"><option value="public">Público</option><option value="friends">Amigos</option><option value="private">Só eu</option></select></div><div><label class="zyra585-label" for="zyra585Cover">Capa (opcional)</label><input class="zyra585-file" id="zyra585Cover" type="file" accept="image/*"></div></div>
+<img id="zyra585VideoPreview" class="zyra585-preview" alt="Pré-visualização do vídeo"><img id="zyra585CoverPreview" class="zyra585-preview" alt="Pré-visualização da capa">
+<div class="zyra585-actions"><button type="button" onclick="closeZYRALoopComposer585()">Cancelar</button><button type="button" class="primary" id="zyra585Publish" onclick="publishZYRALoop585()">Publicar Loop</button></div></section></div>
+<script id="zyra-loops-v585-script">
+(function(){
+ const $=id=>document.getElementById(id);let editing=null,videoData='',coverData='',videoUrl='';
+ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ function readFile(file){return new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=()=>reject(new Error('Não foi possível ler o ficheiro.'));r.readAsDataURL(file)})}
+ function currentIdentityPage(){try{return Number(localStorage.getItem('zyra_active_page_id')||0)||0}catch(e){return 0}}
+ window.openLoopFromCreate=function(){document.getElementById('createChoiceModal')?.classList.remove('show');editing=null;videoData='';coverData='';$('zyra585Heading').textContent='Criar Loop';$('zyra585Publish').textContent='Publicar Loop';$('zyra585Video').disabled=false;$('zyra585Video').value='';$('zyra585Title').value='';$('zyra585Caption').value='';$('zyra585Tags').value='';$('zyra585Audience').value='public';$('zyra585Cover').value='';$('zyra585VideoPreview').style.display='none';$('zyra585CoverPreview').style.display='none';$('zyraLoopComposer585').classList.add('show')};
+ window.closeZYRALoopComposer585=function(){$('zyraLoopComposer585')?.classList.remove('show');if(videoUrl){URL.revokeObjectURL(videoUrl);videoUrl=''}};
+ $('zyra585Video').addEventListener('change',async e=>{const f=e.target.files?.[0];if(!f)return;if(!['video/mp4','video/webm','video/quicktime'].includes(f.type)){toast('Escolhe MP4, WebM ou MOV.');e.target.value='';return}if(f.size>9*1024*1024){toast('O vídeo deve ter no máximo 9 MB.');e.target.value='';return}try{videoData=await readFile(f);if(videoUrl)URL.revokeObjectURL(videoUrl);videoUrl=URL.createObjectURL(f);const p=$('zyra585VideoPreview');p.src=videoUrl;p.style.display='block'}catch(err){toast(err.message)}});
+ $('zyra585Cover').addEventListener('change',async e=>{const f=e.target.files?.[0];if(!f)return;if(!f.type.startsWith('image/')){toast('Escolhe uma imagem para a capa.');e.target.value='';return}if(f.size>5*1024*1024){toast('A imagem original deve ter no máximo 5 MB.');e.target.value='';return}try{const raw=await readFile(f);const img=new Image();img.src=raw;await new Promise((ok,no)=>{img.onload=ok;img.onerror=no});const scale=Math.min(1,480/Math.max(img.width,img.height));const c=document.createElement('canvas');c.width=Math.max(1,Math.round(img.width*scale));c.height=Math.max(1,Math.round(img.height*scale));c.getContext('2d').drawImage(img,0,0,c.width,c.height);coverData=c.toDataURL('image/jpeg',.62);if(coverData.length>450*1024)coverData=c.toDataURL('image/jpeg',.45);if(coverData.length>450*1024)throw new Error('Não foi possível otimizar a capa. Escolhe outra imagem.');const p=$('zyra585CoverPreview');p.src=coverData;p.style.display='block'}catch(err){toast(err.message||'Não foi possível preparar a capa.')}});
+ window.publishZYRALoop585=async function(){const title=$('zyra585Title').value.trim(),caption=$('zyra585Caption').value.trim(),tags=$('zyra585Tags').value.trim(),audience=$('zyra585Audience').value;const btn=$('zyra585Publish');if(!editing&&!videoData){toast('Seleciona primeiro o vídeo.');return}if(!title&&!caption){toast('Adiciona um título ou uma descrição.');return}btn.disabled=true;btn.textContent=editing?'A guardar…':'A publicar…';try{if(editing){await socialRequest('/api/social/loops/edit','POST',{loop_id:editing.id,kind:editing.kind,title,caption,tags,audience});toast('Loop atualizado.')}else{const f=$('zyra585Video').files?.[0];const payload={video:videoData,mime_type:f?.type||'video/mp4',title,caption,tags,cover_data:coverData,audience};const pageId=currentIdentityPage();if(pageId)payload.page_id=pageId;await socialRequest(pageId?'/api/social/pages/loop':'/api/social/loops','POST',pageId?{...payload,page_id:pageId}:payload);toast('Loop publicado com sucesso.')}closeZYRALoopComposer585();await window.loadZYRALoops530?.()}catch(e){toast(e.message||'Não foi possível publicar o Loop.')}finally{btn.disabled=false;btn.textContent=editing?'Guardar alterações':'Publicar Loop'}};
+ window.editZYRALoop585=function(id,kind,title,caption,tags){editing={id:Number(id),kind};videoData='';coverData='';$('zyra585Heading').textContent='Editar Loop';$('zyra585Publish').textContent='Guardar alterações';$('zyra585Video').disabled=true;$('zyra585Video').value='';$('zyra585Title').value=title||'';$('zyra585Caption').value=caption||'';$('zyra585Tags').value=tags||'';$('zyra585Audience').value='public';$('zyra585VideoPreview').style.display='none';$('zyra585CoverPreview').style.display='none';$('zyraLoopComposer585').classList.add('show')};
+ window.deleteZYRALoop585=async function(id,kind){if(!confirm('Queres mesmo apagar este Loop? Esta ação não pode ser desfeita.'))return;try{await socialRequest('/api/social/loops/delete','POST',{loop_id:Number(id),kind});toast('Loop apagado.');await window.loadZYRALoops530?.()}catch(e){toast(e.message||'Não foi possível apagar o Loop.')}};
+ const originalRender=window.loadZYRALoops530;
+ // A camada visual lê os metadados já devolvidos pelo feed e mostra ferramentas só ao proprietário.
+ window.zyraLoopEnhanceCards585=function(){document.querySelectorAll('#zyraLoopsFeed .zyra-loop-video-card').forEach(card=>{if(card.dataset.enhanced585)return;card.dataset.enhanced585='1';const id=Number(card.dataset.loopId||card.getAttribute('data-loop-id')||0),kind=card.dataset.loopKind||'user';const loop=(window.zyraLoopsLastItems585||[]).find(x=>Number(x.id)===id&&((x.page_id?'page':'user')===kind));if(!loop)return;const caption=card.querySelector('.zyra-loop-caption');if(caption){const title=loop.title?`<div class="zyra-loop-title">${esc(loop.title)}</div>`:'';const tags=loop.tags?`<div class="zyra-loop-tags">${esc(loop.tags)}</div>`:'';caption.innerHTML=title+esc(loop.caption||'')+tags}if(loop.cover_data){const v=card.querySelector('video');if(v&&!v.poster)v.poster=loop.cover_data}if(loop.is_owner){const overlay=card.querySelector('.zyra-loop-video-overlay');if(overlay){const tools=document.createElement('div');tools.className='zyra-loop-owner-tools';const ja=v=>JSON.stringify(String(v||'')).replace(/&/g,'&amp;').replace(/\"/g,'&quot;').replace(/</g,'&lt;');tools.innerHTML=`<button type="button" onclick="editZYRALoop585(${id},'${kind}',${ja(loop.title)},${ja(loop.caption)},${ja(loop.tags)})">Editar</button><button type="button" onclick="deleteZYRALoop585(${id},'${kind}')">Apagar</button>`;overlay.appendChild(tools)}}});};
+ const oldLoad=window.loadZYRALoops530;window.loadZYRALoops530=async function(){let captured=null;const req=window.socialRequest;window.socialRequest=async function(path,...args){const out=await req.call(this,path,...args);if(String(path).split('?')[0]==='/api/social/loops/feed')captured=out;return out};try{await oldLoad?.()}finally{window.socialRequest=req}if(captured)window.zyraLoopsLastItems585=captured.loops||[];setTimeout(()=>window.zyraLoopEnhanceCards585(),50)};
+ document.addEventListener('keydown',e=>{if(e.key==='Escape')window.closeZYRALoopComposer585()});
+})();
+</script>
+"""
+HTML = HTML.replace('</body></html>', _ZYRA_V585_UI + '</body></html>', 1)
+HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.85</title>', HTML, count=1, flags=re.I)
+
 if __name__ == "__main__":
     init_db()
-    print("\\nZYRA V5.23.83 iniciada!")
+    print("\\nZYRA V5.23.85 iniciada!")
     print("Base de dados:", DB_PATH)
     print(f"Servidor pronto em {HOST}:{PORT}")
-    print("Conta Comercial e aprovação do Marketplace estão ativas nesta versão.")
+    print("Loops completos: publicação, metadados, hashtags, capa, privacidade, edição e remoção.")
     print("NOTA: mantém um Volume persistente no Railway para preservar a base de dados.")
     try:
         ThreadingHTTPServer((HOST, PORT), ZYRAHandler).serve_forever()
