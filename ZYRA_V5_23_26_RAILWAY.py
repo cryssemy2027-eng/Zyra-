@@ -9016,12 +9016,197 @@ _ZYRA_V585_UI = r"""
 HTML = HTML.replace('</body></html>', _ZYRA_V585_UI + '</body></html>', 1)
 HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.85</title>', HTML, count=1, flags=re.I)
 
+
+
+# ============================================================
+# ZYRA V5.23.86 — LOOPS: AUTORIA, REAÇÕES ZYRA E FEED INTEGRADO
+# Extensão aditiva; mantém dados e rotas anteriores.
+# ============================================================
+_ZYRA_V586_PREV_POST = ZYRAHandler.do_POST
+
+def _zyra_v586_post(self):
+    if self.path == '/api/social/loops/react':
+        user = self.current_user()
+        if not user:
+            self.send_json(401, {'error':'Inicia sessão para reagir.'}); return
+        try:
+            data = self.read_json()
+            reaction = str(data.get('reaction','❤️'))
+        except Exception as e:
+            self.send_json(400, {'error':str(e)}); return
+        allowed = {'❤️','😂','🔥','👏','😍','😮','🥹','💜'}
+        if reaction not in allowed:
+            self.send_json(400, {'error':'Reação não disponível.'}); return
+        return _ZYRA_V586_PREV_POST(self)
+
+    if self.path in ('/api/social/loops/edit','/api/social/loops/delete'):
+        user = self.current_user()
+        if not user:
+            self.send_json(401, {'error':'Inicia sessão para continuar.'}); return
+        try:
+            data = self.read_json(); lid = int(data.get('loop_id',0)); kind = 'page' if data.get('kind') == 'page' else 'user'
+        except Exception as e:
+            self.send_json(400, {'error':str(e)}); return
+        with connect_db() as db:
+            if kind == 'user':
+                row = db.execute('SELECT user_id FROM social_loops WHERE id=?',(lid,)).fetchone()
+                allowed = bool(row and int(row['user_id']) == int(user['id']))
+            else:
+                row = db.execute('SELECT p.owner_id FROM zyra_page_loops l JOIN zyra_pages p ON p.id=l.page_id WHERE l.id=?',(lid,)).fetchone()
+                allowed = bool(row and int(row['owner_id']) == int(user['id']))
+        if not allowed:
+            self.send_json(403, {'error':'Apenas o autor do Loop (ou proprietário da Página) pode editar ou apagar esta publicação.'}); return
+        return _ZYRA_V586_PREV_POST(self)
+    return _ZYRA_V586_PREV_POST(self)
+
+ZYRAHandler.do_POST = _zyra_v586_post
+
+# Integra Loops públicos no Feed normal sem duplicar publicações.
+_ZYRA_V586_PREV_GET = ZYRAHandler.do_GET
+
+def _zyra_v586_get(self):
+    from urllib.parse import urlparse
+    route = urlparse(self.path).path
+    if route != '/api/social/feed':
+        return _ZYRA_V586_PREV_GET(self)
+    user = self.current_user()
+    if not user:
+        return _ZYRA_V586_PREV_GET(self)
+    captured = {}
+    original_send = self.send_json
+    def capture_send(status, payload):
+        if status == 200 and isinstance(payload, dict) and isinstance(payload.get('posts'), list):
+            captured['status'] = status; captured['payload'] = payload
+            return None
+        return original_send(status, payload)
+    self.send_json = capture_send
+    try:
+        _ZYRA_V586_PREV_GET(self)
+    finally:
+        self.send_json = original_send
+    if 'payload' not in captured:
+        return None
+    payload = captured['payload']
+    try:
+        with connect_db() as db:
+            user_rows = db.execute("""SELECT l.id,l.user_id,l.title,l.caption,l.tags,l.cover_data,l.video_data,l.mime_type,l.audience,l.created_at,
+                    u.name,(SELECT state_json FROM user_states s WHERE s.user_id=u.id) profile_state
+                FROM social_loops l JOIN auth_users u ON u.id=l.user_id
+                WHERE l.audience='public' OR l.user_id=? OR (l.audience='friends' AND EXISTS(SELECT 1 FROM friendships f WHERE (f.user_low=? AND f.user_high=l.user_id) OR (f.user_high=? AND f.user_low=l.user_id)))
+                ORDER BY l.created_at DESC LIMIT 30""", (user['id'],user['id'],user['id'])).fetchall()
+            page_rows = db.execute("""SELECT l.id,l.page_id,l.title,l.caption,l.tags,l.cover_data,l.video_data,l.mime_type,l.created_at,
+                    p.name,p.avatar,p.owner_id
+                FROM zyra_page_loops l JOIN zyra_pages p ON p.id=l.page_id
+                WHERE p.privacy='public' OR p.owner_id=?
+                ORDER BY l.created_at DESC LIMIT 20""", (user['id'],)).fetchall()
+            loop_items=[]
+            for r in user_rows:
+                x=dict(r)
+                try: avatar=json.loads(x.pop('profile_state') or '{}').get('avatar','')
+                except Exception: avatar=''
+                x.update({'owner_id':int(x['user_id']),'owner':'user','is_loop':True,'loop_kind':'user','avatar':avatar,
+                          'text':x.get('caption') or x.get('title') or '', 'name':x.get('name') or 'ZYRA',
+                          'is_loop_owner':int(x['user_id'])==int(user['id']), 'created_at':x['created_at'],
+                          'time':time.strftime('%d/%m/%Y %H:%M',time.localtime(x['created_at']))})
+                x['my_reaction_row']=db.execute('SELECT reaction FROM zyra_loop_reactions WHERE user_id=? AND loop_kind=? AND loop_id=?',(user['id'],'user',x['id'])).fetchone()
+                x['my_reaction']=x['my_reaction_row']['reaction'] if x['my_reaction_row'] else ''
+                x['reaction_count']=db.execute("SELECT COUNT(*) FROM zyra_loop_reactions WHERE loop_kind='user' AND loop_id=?",(x['id'],)).fetchone()[0]
+                x['comment_count']=db.execute("SELECT COUNT(*) FROM zyra_loop_comments WHERE loop_kind='user' AND loop_id=?",(x['id'],)).fetchone()[0]
+                loop_items.append(x)
+            for r in page_rows:
+                x=dict(r); x.update({'user_id':None,'owner_id':int(x['owner_id']),'owner':'page','is_page_post':True,'is_loop':True,'loop_kind':'page',
+                                     'avatar':x.get('avatar') or '', 'text':x.get('caption') or x.get('title') or '',
+                                     'is_loop_owner':int(x['owner_id'])==int(user['id']),
+                                     'time':time.strftime('%d/%m/%Y %H:%M',time.localtime(x['created_at']))})
+                rr=db.execute('SELECT reaction FROM zyra_loop_reactions WHERE user_id=? AND loop_kind=? AND loop_id=?',(user['id'],'page',x['id'])).fetchone()
+                x['my_reaction']=rr['reaction'] if rr else ''
+                x['reaction_count']=db.execute("SELECT COUNT(*) FROM zyra_loop_reactions WHERE loop_kind='page' AND loop_id=?",(x['id'],)).fetchone()[0]
+                x['comment_count']=db.execute("SELECT COUNT(*) FROM zyra_loop_comments WHERE loop_kind='page' AND loop_id=?",(x['id'],)).fetchone()[0]
+                loop_items.append(x)
+        posts = payload.get('posts', []) + loop_items
+        posts.sort(key=lambda x: float(x.get('created_at') or 0), reverse=True)
+        payload['posts'] = posts[:50]
+        original_send(200, payload)
+    except Exception:
+        # Não quebrar o Feed principal se a tabela de Loops não estiver disponível.
+        original_send(200, payload)
+
+ZYRAHandler.do_GET = _zyra_v586_get
+
+_ZYRA_V586_UI = r"""
+<style id="zyra-loops-v586-style">
+/* A barra de progresso no limite inferior tapava a navegação e o conteúdo. */
+#loops .zyra-loop-progress{display:none!important}
+#loops .zyra-loop-video-overlay{bottom:clamp(92px,13vh,138px)!important;}
+#loops .zyra-loop-side-actions{bottom:clamp(130px,18vh,176px)!important;}
+#loops .zyra-loop-owner-tools{position:relative;z-index:7;margin-top:9px;display:flex;gap:7px;pointer-events:auto}
+#loops .zyra-loop-owner-tools button{background:rgba(20,10,31,.88);border:1px solid #d45aff88;border-radius:18px;padding:8px 13px;color:#fff;font-weight:700}
+.zyra-loop-reaction-picker{position:absolute;z-index:50;right:66px;display:flex;gap:5px;padding:8px;background:#1a1028f5;border:1px solid #a34bd2;border-radius:28px;box-shadow:0 8px 28px #0009;animation:zyraReactIn .16s ease-out}
+.zyra-loop-reaction-picker button{width:38px;height:38px;border:0;border-radius:50%;background:#30203d;font-size:22px;display:grid;place-items:center}
+.zyra-loop-reaction-picker button:active{transform:scale(1.2)}
+@keyframes zyraReactIn{from{opacity:0;transform:translateY(7px) scale(.92)}to{opacity:1;transform:none}}
+.zyra-feed-loop{position:relative;overflow:hidden}
+.zyra-feed-loop-video{display:block;width:100%;max-height:520px;aspect-ratio:9/16;object-fit:cover;background:#08040e}
+.zyra-feed-loop-label{display:inline-flex;gap:6px;align-items:center;color:#e4a5ff;font-size:12px;font-weight:800;margin:0 14px 9px}
+.zyra-feed-loop .posttext{padding-top:8px}
+.zyra-feed-loop .zyra-feed-loop-tags{padding:0 14px 12px;color:#e4a5ff;font-size:12px}
+@media(max-width:480px){#loops .zyra-loop-video-overlay{bottom:calc(100px + env(safe-area-inset-bottom))!important}#loops .zyra-loop-side-actions{bottom:calc(145px + env(safe-area-inset-bottom))!important}}
+</style>
+<script id="zyra-loops-v586-script">
+(function(){
+ const allowed=['❤️','😂','🔥','👏','😍','😮','🥹','💜'];
+ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ const jsArg=s=>JSON.stringify(String(s??'')).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');
+ window.reactZYRALoop530=function(id,kind,button){
+   document.querySelectorAll('.zyra-loop-reaction-picker').forEach(p=>p.remove());
+   const picker=document.createElement('div');picker.className='zyra-loop-reaction-picker';picker.setAttribute('role','group');picker.setAttribute('aria-label','Escolher reação');
+   picker.innerHTML=allowed.map(e=>`<button type="button" aria-label="Reagir ${e}" onclick="chooseZYRALoopReaction586(${Number(id)},'${kind}','${e}',this)">${e}</button>`).join('');
+   button.insertAdjacentElement('beforebegin',picker);
+   setTimeout(()=>{const close=e=>{if(!picker.contains(e.target)&&e.target!==button){picker.remove();document.removeEventListener('pointerdown',close)}};document.addEventListener('pointerdown',close)},0);
+ };
+ window.openZYRAFeedLoopReaction586=function(id,kind,button){
+   document.querySelectorAll('.zyra-loop-reaction-picker').forEach(p=>p.remove());
+   const picker=document.createElement('div');picker.className='zyra-loop-reaction-picker';
+   picker.innerHTML=allowed.map(e=>`<button type="button" onclick="chooseZYRAFeedLoopReaction586(${Number(id)},'${kind}','${e}',this)">${e}</button>`).join('');
+   button.insertAdjacentElement('beforebegin',picker);
+ };
+ window.chooseZYRAFeedLoopReaction586=async function(id,kind,reaction,el){
+   const picker=el.closest('.zyra-loop-reaction-picker'),button=picker?.nextElementSibling;
+   try{const r=await socialRequest('/api/social/loops/react','POST',{loop_id:Number(id),kind,reaction});if(button)button.textContent=(r.active?reaction:'♡')+' Reagir · '+Number(r.count);}
+   catch(e){if(typeof toast==='function')toast(e.message||'Não foi possível reagir.')}finally{picker?.remove()}
+ };
+ window.chooseZYRALoopReaction586=async function(id,kind,reaction,el){
+   const picker=el.closest('.zyra-loop-reaction-picker'),card=el.closest('.zyra-loop-video-card')||document.querySelector(`[data-loop-id="${Number(id)}"][data-loop-kind="${kind}"]`);
+   const button=picker?.nextElementSibling;
+   try{const r=await socialRequest('/api/social/loops/react','POST',{loop_id:Number(id),kind,reaction});
+     if(button){button.textContent=r.active?reaction:'♡';button.classList.toggle('on',!!r.active);button.setAttribute('aria-label',r.active?'Alterar reação':'Reagir ao Loop');const count=button.nextElementSibling;if(count)count.textContent=Number(r.count)+' Reações'}
+     if(card){card.dataset.myReaction=r.active?reaction:''}
+   }catch(e){if(typeof toast==='function')toast(e.message||'Não foi possível reagir.')}finally{picker?.remove()}
+ };
+ const previousCard=window.socialPostCard;
+ if(typeof previousCard==='function')window.socialPostCard=function(post){
+   if(post?.is_loop){
+     const id=Number(post.id),kind=post.loop_kind==='page'?'page':'user',owner=!!post.is_loop_owner;
+     const title=post.title?`<h3 style="margin:0 14px 6px;font-size:17px">${esc(post.title)}</h3>`:'';
+     const tags=post.tags?`<div class="zyra-feed-loop-tags">${esc(post.tags)}</div>`:'';
+     const video=post.video_data?`<video class="zyra-feed-loop-video" controls playsinline preload="metadata" poster="${esc(post.cover_data||'')}" src="${esc(post.video_data)}"></video>`:'';
+     return `<article class="post zyra-feed-loop" data-loop-id="${id}" data-loop-kind="${kind}"><div class="posthead"><span class="avatar">${post.avatar?`<img src="${esc(post.avatar)}" alt="">`:esc((post.name||'Z').slice(0,1).toUpperCase())}</span><div class="meta"><b>${esc(post.name||'ZYRA')}</b><div class="muted">${esc(post.time||'')} · Loop · Público</div></div>${owner?`<button class="dots" onclick="editZYRALoop585(${id},'${kind}',${jsArg(post.title||'')},${jsArg(post.caption||'')},${jsArg(post.tags||'')})">⋮</button>`:''}</div><div class="zyra-feed-loop-label">▶ ZYRA LOOP</div>${title}${video}<p class="posttext">${esc(post.caption||'')}</p>${tags}<div class="postactions"><button onclick="openZYRAFeedLoopReaction586(${id},'${kind}',this)">${esc(post.my_reaction||'♡')} Reagir · ${Number(post.reaction_count||0)}</button><button onclick="openZYRALoopComments584(${id},'${kind}')">💬 Comentar · ${Number(post.comment_count||0)}</button><button onclick="shareZYRALoop530(${id},'${kind}')">↗ Partilhar</button></div>${owner?`<div class="postactions"><button onclick="editZYRALoop585(${id},'${kind}',${jsArg(post.title||'')},${jsArg(post.caption||'')},${jsArg(post.tags||'')})">Editar Loop</button><button onclick="deleteZYRALoop585(${id},'${kind}')">Apagar Loop</button></div>`:''}</article>`;
+   }
+   return previousCard.apply(this,arguments);
+ };
+})();
+</script>
+"""
+HTML = HTML.replace('</body></html>', _ZYRA_V586_UI + '</body></html>', 1)
+HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.86</title>', HTML, count=1, flags=re.I)
+
+
 if __name__ == "__main__":
     init_db()
-    print("\\nZYRA V5.23.85 iniciada!")
+    print("\\nZYRA V5.23.86 iniciada!")
     print("Base de dados:", DB_PATH)
     print(f"Servidor pronto em {HOST}:{PORT}")
-    print("Loops completos: publicação, metadados, hashtags, capa, privacidade, edição e remoção.")
+    print("Loops V5.23.86: autoria protegida, reações personalizadas e Feed integrado.")
     print("NOTA: mantém um Volume persistente no Railway para preservar a base de dados.")
     try:
         ThreadingHTTPServer((HOST, PORT), ZYRAHandler).serve_forever()
