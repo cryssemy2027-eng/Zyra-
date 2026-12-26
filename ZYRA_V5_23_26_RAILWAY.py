@@ -9190,7 +9190,7 @@ _ZYRA_V586_UI = r"""
      const title=post.title?`<h3 style="margin:0 14px 6px;font-size:17px">${esc(post.title)}</h3>`:'';
      const tags=post.tags?`<div class="zyra-feed-loop-tags">${esc(post.tags)}</div>`:'';
      const video=post.video_data?`<video class="zyra-feed-loop-video" controls playsinline preload="metadata" poster="${esc(post.cover_data||'')}" src="${esc(post.video_data)}"></video>`:'';
-     return `<article class="post zyra-feed-loop" data-loop-id="${id}" data-loop-kind="${kind}"><div class="posthead"><span class="avatar">${post.avatar?`<img src="${esc(post.avatar)}" alt="">`:esc((post.name||'Z').slice(0,1).toUpperCase())}</span><div class="meta"><b>${esc(post.name||'ZYRA')}</b><div class="muted">${esc(post.time||'')} · Loop · Público</div></div>${owner?`<button class="dots" onclick="editZYRALoop585(${id},'${kind}',${jsArg(post.title||'')},${jsArg(post.caption||'')},${jsArg(post.tags||'')})">⋮</button>`:''}</div><div class="zyra-feed-loop-label">▶ ZYRA LOOP</div>${title}${video}<p class="posttext">${esc(post.caption||'')}</p>${tags}<div class="postactions"><button onclick="openZYRAFeedLoopReaction586(${id},'${kind}',this)">${esc(post.my_reaction||'♡')} Reagir · ${Number(post.reaction_count||0)}</button><button onclick="openZYRALoopComments584(${id},'${kind}')">💬 Comentar · ${Number(post.comment_count||0)}</button><button onclick="shareZYRALoop530(${id},'${kind}')">↗ Partilhar</button></div>${owner?`<div class="postactions"><button onclick="editZYRALoop585(${id},'${kind}',${jsArg(post.title||'')},${jsArg(post.caption||'')},${jsArg(post.tags||'')})">Editar Loop</button><button onclick="deleteZYRALoop585(${id},'${kind}')">Apagar Loop</button></div>`:''}</article>`;
+     return `<article class="post zyra-feed-loop" data-loop-id="${id}" data-loop-kind="${kind}"><div class="posthead"><span class="avatar">${post.avatar?`<img src="${esc(post.avatar)}" alt="">`:esc((post.name||'Z').slice(0,1).toUpperCase())}</span><div class="meta"><b>${esc(post.name||'ZYRA')}</b><div class="muted">${esc(post.time||'')} · Loop · Público</div></div>${owner?`<button class="dots" onclick="editZYRALoop585(${id},'${kind}',${jsArg(post.title||'')},${jsArg(post.caption||'')},${jsArg(post.tags||'')})">⋮</button>`:''}</div><div class="zyra-feed-loop-label">▶ ZYRA LOOP</div>${title}${video}<p class="posttext">${esc(post.caption||'')}</p>${tags}<div class="postactions"><button onclick="openZYRAFeedLoopReaction586(${id},'${kind}',this)">💜 Gostar · ${Number(post.reaction_count||0)}</button><button onclick="openZYRALoopComments584(${id},'${kind}')">💬 Comentar · ${Number(post.comment_count||0)}</button><button onclick="shareZYRALoop530(${id},'${kind}')">↗ Partilhar</button></div>${owner?`<div class="postactions"><button onclick="editZYRALoop585(${id},'${kind}',${jsArg(post.title||'')},${jsArg(post.caption||'')},${jsArg(post.tags||'')})">Editar Loop</button><button onclick="deleteZYRALoop585(${id},'${kind}')">Apagar Loop</button></div>`:''}</article>`;
    }
    return previousCard.apply(this,arguments);
  };
@@ -9542,8 +9542,8 @@ def _zyra_v591_post(self):
             if not db.execute(f'SELECT 1 FROM {table} WHERE id=?',(loop_id,)).fetchone():
                 self.send_json(404, {'error':'Loop não encontrado.'}); return
             if self.path.endswith('/react'):
-                reaction = str(data.get('reaction','❤️'))
-                allowed = {'❤️','😍','😂','😮','😢','😡','🔥'}
+                reaction = str(data.get('reaction','💜'))
+                allowed = {'💜'}
                 if reaction not in allowed:
                     self.send_json(400, {'error':'Reação não disponível.'}); return
                 old = db.execute('SELECT reaction FROM zyra_loop_reactions WHERE user_id=? AND loop_kind=? AND loop_id=?',(user['id'],kind,loop_id)).fetchone()
@@ -9675,9 +9675,31 @@ _ZYRA_V591_UI = r"""
        author.append(follow);
      }
      const rail=document.createElement('div');rail.className='zyra-loop-v591-rail';
+     const authorAvatar=author?.querySelector('.avatar');
+     if(authorAvatar){
+       const creator=document.createElement('div');creator.className='zyra-v593-creator';
+       const avatar=authorAvatar.cloneNode(true);creator.append(avatar);
+       const followSource=author.querySelector('.zyra-loop-follow');
+       if(followSource){const plus=document.createElement('button');plus.type='button';plus.className='zyra-v593-follow-plus';plus.textContent='+';plus.setAttribute('aria-label','Seguir autor');plus.addEventListener('click',()=>followSource.click());creator.append(plus);}
+       rail.append(creator);
+     }
      const make=(icon,label,fn)=>{const b=document.createElement('button');b.type='button';b.innerHTML='<span class="zyra-v591-icon">'+icon+'</span><small>'+label+'</small>';b.addEventListener('click',fn);rail.append(b);return b};
-     const react=make(captured?.my_reaction||'♡',String(captured?.reaction_count||0),()=>openPicker(id,kind,react));
+     const react=make('💜',String(captured?.reaction_count||0),async()=>{
+       if(react.dataset.busy==='1')return;
+       react.dataset.busy='1';react.disabled=true;
+       try{
+         const r=await socialRequest('/api/social/loops/react','POST',{loop_id:id,kind,reaction:'💜'});
+         react.classList.toggle('is-liked',!!r.active);
+         react.querySelector('.zyra-v591-icon').textContent='💜';
+         react.querySelector('small').textContent=String(r.count??0);
+         if(captured){captured.my_reaction=r.active?'💜':'';captured.reaction_count=Number(r.count||0)}
+       }catch(e){toast(e.message||'Não foi possível atualizar o gosto.');}
+       finally{react.dataset.busy='0';react.disabled=false;}
+     });
+     react.classList.toggle('is-liked',!!captured?.my_reaction);
+     react.setAttribute('aria-label',captured?.my_reaction?'Retirar gosto':'Gostar');
      const comment=make('💬',String(captured?.comment_count||0),()=>window.openZYRALoopComments584?.(id,kind));
+     comment.setAttribute('aria-label','Abrir comentários');
      const save=make('▣',captured?.is_saved?'Guardado':'Guardar',async()=>{try{const r=await socialRequest('/api/social/loops/save','POST',{loop_id:id,kind});captured.is_saved=r.saved;save.querySelector('small').textContent=r.saved?'Guardado':'Guardar';save.querySelector('.zyra-v591-icon').textContent=r.saved?'▣':'▢'}catch(e){toast(e.message)}});
      make('↗','Partilhar',()=>window.shareZYRALoop530?.(id,kind));
      const more=document.createElement('button');more.type='button';more.className='zyra-loop-v591-more';more.textContent='⋯';more.setAttribute('aria-label','Mais opções');rail.append(more);
@@ -9693,12 +9715,6 @@ _ZYRA_V591_UI = r"""
      if(oldActions)oldActions.remove();
      if(video){video.preload='metadata';video.muted=true;video.playsInline=true;}
    }
- }
- function openPicker(id,kind,button){
-   $$('.zyra-v591-picker').forEach(x=>x.remove());
-   const picker=document.createElement('div');picker.className='zyra-loop-v591-menu zyra-v591-picker';picker.style.bottom='auto';picker.style.top='50%';
-   ['❤️','😍','😂','😮','😢','😡','🔥'].forEach(emoji=>{const b=document.createElement('button');b.type='button';b.textContent=emoji;b.style.display='inline-block';b.style.width='auto';b.onclick=async()=>{try{const r=await socialRequest('/api/social/loops/react','POST',{loop_id:id,kind,reaction:emoji});button.querySelector('.zyra-v591-icon').textContent=r.active?emoji:'♡';button.querySelector('small').textContent=String(r.count)}catch(e){toast(e.message)}picker.remove()};picker.append(b)});
-   button.insertAdjacentElement('beforebegin',picker);
  }
  window.loadZYRALoops530=async function(){
    let result=null;const req=window.socialRequest;
@@ -9741,12 +9757,145 @@ HTML = HTML.replace('</body></html>', _ZYRA_V591_UI + '</body></html>', 1)
 HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.91</title>', HTML, count=1, flags=re.I)
 
 
+# ============================================================
+# ZYRA V5.23.92 — LOOPS FIEL À REFERÊNCIA
+# Remove controlos não pedidos e usa cabeçalho próprio do visualizador.
+# Não altera a barra inferior nem os dados existentes.
+# ============================================================
+_ZYRA_V592_REFERENCE_UI = r"""
+<style id="zyra-v592-reference-loops">
+/* No visualizador de Loops, a referência não mostra o cabeçalho global nem
+   os separadores superiores. A barra inferior original continua intacta. */
+body.zyra-loops-reference .top,
+body.zyra-loops-reference .top>.tabs{display:none!important}
+body.zyra-loops-reference #loops{padding:0!important;margin:0!important;background:#050307!important;min-height:0!important}
+#loops .zyra-v592-loop-topbar{height:58px;display:flex;align-items:center;justify-content:space-between;padding:0 17px;background:#050307;color:#fff}
+#loops .zyra-v592-loop-topbar button{width:42px;height:42px;border:0;background:transparent;color:#fff;font-size:29px;display:grid;place-items:center}
+#loops .zyra-v592-loop-topbar .zyra-v592-search{font-size:27px}
+#loops .zyra-loops-heading,#loops #zyraLoopStories{display:none!important}
+#loops #zyraLoopsFeed{height:calc(100dvh - 158px - env(safe-area-inset-bottom))!important;min-height:390px!important;overflow-y:auto!important;scroll-snap-type:y mandatory!important;gap:0!important;padding:0!important;margin:0!important;background:#050307!important}
+#loops .zyra-loop-video-card{position:relative!important;width:100%!important;height:calc(100dvh - 158px - env(safe-area-inset-bottom))!important;min-height:390px!important;max-height:none!important;margin:0!important;border:0!important;border-radius:0!important;background:#050307!important;overflow:hidden!important;scroll-snap-align:start!important}
+#loops .zyra-loop-video-card>video{display:block!important;width:100%!important;height:100%!important;object-fit:cover!important;background:#050307!important}
+/* Volume e ecrã inteiro não fazem parte da imagem de referência. */
+#loops .zyra-loop-tools,#loops .zyra-loop-tools button,
+#loops .zyra-loop-playhint,#loops .zyra-loop-progress{display:none!important}
+#loops .zyra-loop-video-overlay{left:16px!important;right:82px!important;bottom:17px!important;z-index:10!important}
+#loops .zyra-loop-author{display:flex!important;align-items:center!important;gap:9px!important;color:#fff!important}
+#loops .zyra-loop-author .avatar{width:43px!important;height:43px!important;flex:0 0 43px!important}
+#loops .zyra-loop-follow{border:0!important;border-radius:18px!important;padding:6px 12px!important;background:linear-gradient(110deg,#8420ff,#e52bc7)!important;color:#fff!important;font-size:12px!important;font-weight:800!important}
+#loops .zyra-loop-caption{margin-top:8px!important;color:#fff!important;font-size:14px!important;line-height:1.35!important;text-shadow:0 1px 5px #000!important}
+#loops .zyra-loop-v591-rail{right:8px!important;top:50%!important;transform:translateY(-37%)!important;width:64px!important;gap:11px!important}
+#loops .zyra-loop-v591-rail button{width:58px!important;min-height:53px!important;gap:3px!important}
+#loops .zyra-loop-v591-rail .zyra-v591-icon{font-size:32px!important}
+#loops .zyra-loop-v591-rail small{font-size:11px!important;color:#fff!important}
+#loops .zyra-loop-v591-more{width:44px!important;height:44px!important;min-height:44px!important;border-radius:50%!important;background:linear-gradient(135deg,#8b20ff,#ed35c7)!important;font-size:26px!important}
+#loops .zyra-loop-v591-menu{right:51px!important;bottom:0!important}
+@media(max-width:480px){
+ #loops #zyraLoopsFeed{height:calc(100dvh - 158px - env(safe-area-inset-bottom))!important}
+ #loops .zyra-loop-video-card{height:calc(100dvh - 158px - env(safe-area-inset-bottom))!important}
+}
+</style>
+<script id="zyra-v592-reference-loops-js">
+(function(){
+ const $=s=>document.querySelector(s);
+ function syncLoopsShell(){
+   const active=$('#loops')?.classList.contains('active');
+   document.body.classList.toggle('zyra-loops-reference',!!active);
+ }
+ const originalGo=window.go;
+ if(typeof originalGo==='function'&&!originalGo.__zyra592){
+   const wrapped=function(id,el){const result=originalGo.apply(this,arguments);requestAnimationFrame(syncLoopsShell);return result};
+   wrapped.__zyra592=true;window.go=wrapped;
+ }
+ document.addEventListener('click',function(ev){
+   const back=ev.target.closest('[data-zyra592-back]');
+   if(back){ev.preventDefault();window.go?.('home');syncLoopsShell();return}
+   const search=ev.target.closest('[data-zyra592-search]');
+   if(search){ev.preventDefault();window.go?.('search');syncLoopsShell();return}
+ },true);
+ const root=$('#loops');
+ if(root&&'MutationObserver'in window)new MutationObserver(syncLoopsShell).observe(root,{attributes:true,attributeFilter:['class']});
+ syncLoopsShell();
+})();
+</script>
+"""
+HTML = HTML.replace('<section id="loops" class="screen zyra-loops-screen">', '<section id="loops" class="screen zyra-loops-screen">\n <div class="zyra-v592-loop-topbar"><button type="button" data-zyra592-back aria-label="Voltar"><svg viewBox="0 0 24 24" width="27" height="27" aria-hidden="true"><path d="M15 4 7 12l8 8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button type="button" class="zyra-v592-search" data-zyra592-search aria-label="Pesquisar"><svg viewBox="0 0 24 24" width="29" height="29" aria-hidden="true"><circle cx="10.8" cy="10.8" r="7.2" fill="none" stroke="currentColor" stroke-width="2"/><path d="m16.2 16.2 5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button></div>', 1)
+HTML = HTML.replace('</body></html>', _ZYRA_V592_REFERENCE_UI + '</body></html>', 1)
+HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.92</title>', HTML, count=1, flags=re.I)
+
+
+# ============================================================
+# ZYRA V5.23.93 — CORAÇÃO ÚNICO E INTERAÇÕES DOS LOOPS
+# ============================================================
+_ZYRA_V593_INTERACTIONS = r"""
+<style id="zyra-v593-interactions">
+#loops .zyra-loop-v591-rail{gap:13px!important;right:9px!important;width:66px!important}
+#loops .zyra-loop-v591-rail>button{width:62px!important;min-height:56px!important;border-radius:17px!important;transition:transform .16s ease,background .16s ease,opacity .16s ease!important}
+#loops .zyra-loop-v591-rail>button:active{transform:scale(.91)!important}
+#loops .zyra-loop-v591-rail>button:disabled{opacity:.65!important}
+#loops .zyra-loop-v591-rail .zyra-v591-icon{font-size:31px!important;line-height:1.05!important;filter:drop-shadow(0 2px 4px #000b)}
+#loops .zyra-loop-v591-rail button.is-liked .zyra-v591-icon{color:#d72bff!important;filter:drop-shadow(0 0 8px #bd25ff)!important;animation:zyra593-heart .24s ease-out}
+#loops .zyra-loop-v591-rail small{font-size:11px!important;font-weight:700!important;text-shadow:0 1px 4px #000!important}
+#loops .zyra-v593-creator{position:relative;width:54px;height:62px;display:flex;align-items:flex-start;justify-content:center;margin-bottom:2px}
+#loops .zyra-v593-creator>.avatar{width:49px!important;height:49px!important;border:2px solid #fff!important;border-radius:50%!important;overflow:hidden!important;box-shadow:0 2px 8px #0009}
+#loops .zyra-v593-creator>.avatar img{width:100%;height:100%;object-fit:cover}
+#loops .zyra-v593-follow-plus{position:absolute!important;right:1px!important;bottom:0!important;width:25px!important;height:25px!important;min-height:25px!important;padding:0!important;border-radius:50%!important;border:2px solid #08040b!important;background:linear-gradient(135deg,#8b20ff,#ed35c7)!important;color:#fff!important;font-size:21px!important;font-weight:800!important;line-height:20px!important;text-shadow:none!important}
+#loops .zyra-loop-v591-more{box-shadow:0 3px 12px #0008!important}
+#zyraLoopCommentsModal .zyra-loop-modal{border:1px solid #7026a7!important;border-radius:22px 22px 0 0!important;background:#100b17!important;color:#fff!important;box-shadow:0 -8px 35px #0009!important}
+#zyraLoopCommentsModal .zyra-loop-modal-head{border-bottom:1px solid #382044!important;padding:15px 17px!important}
+#zyraLoopCommentsModal .zyra-loop-modal-head h3{font-weight:800!important}
+#zyraLoopCommentsModal .zyra-loop-comments-list{padding:12px 15px!important;gap:12px!important}
+#zyraLoopCommentsModal .zyra-loop-comment{display:flex;gap:10px;padding:10px 11px;border:1px solid #30203d;border-radius:15px;background:#191020!important}
+#zyraLoopCommentsModal .zyra-loop-comment-body p{line-height:1.4!important;overflow-wrap:anywhere}
+#zyraLoopCommentsModal .zyra-loop-comment-form{display:flex;align-items:flex-end;gap:9px;padding:12px!important;border-top:1px solid #382044!important;background:#100b17!important}
+#zyraLoopCommentsModal .zyra-loop-comment-form textarea{min-height:44px!important;max-height:110px!important;resize:vertical!important;border:1px solid #69318a!important;border-radius:17px!important;background:#1b1222!important;color:#fff!important;padding:12px!important}
+#zyraLoopCommentsModal .zyra-loop-comment-form button{min-height:43px!important;padding:0 17px!important;border:0!important;border-radius:15px!important;background:linear-gradient(110deg,#8420ff,#e52bc7)!important;color:#fff!important;font-weight:800!important}
+@keyframes zyra593-heart{0%{transform:scale(.7)}65%{transform:scale(1.22)}100%{transform:scale(1)}}
+</style>
+<script id="zyra-v593-interactions-js">
+(function(){
+ // Todas as entradas dos Loops usam o mesmo coração roxo, com um toque.
+ async function togglePurpleHeart(id,kind,button){
+   if(!button||button.dataset.busy==='1')return;
+   button.dataset.busy='1';button.disabled=true;
+   try{
+     const r=await socialRequest('/api/social/loops/react','POST',{loop_id:Number(id),kind,reaction:'💜'});
+     button.classList.toggle('on',!!r.active);button.classList.toggle('is-liked',!!r.active);
+     const count=Number(r.count||0);
+     if(button.classList.contains('zyra-loop-v591-more'))return;
+     if(button.querySelector('.zyra-v591-icon')){
+       button.querySelector('.zyra-v591-icon').textContent='💜';
+       const small=button.querySelector('small');if(small)small.textContent=String(count);
+     }else button.textContent='💜 Gostar · '+count;
+     button.setAttribute('aria-label',r.active?'Retirar gosto':'Gostar');
+   }catch(e){if(typeof toast==='function')toast(e.message||'Não foi possível atualizar o gosto.');}
+   finally{button.dataset.busy='0';button.disabled=false;}
+ }
+ window.reactZYRALoop530=function(id,kind,button){togglePurpleHeart(id,kind,button)};
+ window.openZYRAFeedLoopReaction586=function(id,kind,button){togglePurpleHeart(id,kind,button)};
+ window.chooseZYRALoopReaction586=async function(id,kind,reaction,el){const b=el?.closest('.zyra-loop-v591-rail button')||el;togglePurpleHeart(id,kind,b)};
+ window.chooseZYRAFeedLoopReaction586=async function(id,kind,reaction,el){const b=el?.closest('.postactions')?.querySelector('button')||el;togglePurpleHeart(id,kind,b)};
+ const root=document.getElementById('zyraLoopsFeed');
+ if(root){
+   root.querySelectorAll('.zyra-loop-video-card').forEach(card=>{
+     const item=(window.zyraLoopsLastItems591||[]).find(x=>Number(x.id)===Number(card.dataset.loopId||0));
+     const btn=card.querySelector('.zyra-loop-v591-rail>button:not(.zyra-v593-follow-plus)');
+     if(btn){const icon=btn.querySelector('.zyra-v591-icon');if(icon)icon.textContent='💜';if(item?.my_reaction)btn.classList.add('is-liked');}
+   });
+ }
+})();
+</script>
+"""
+HTML = HTML.replace('</body></html>', _ZYRA_V593_INTERACTIONS + '</body></html>', 1)
+HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.93</title>', HTML, count=1, flags=re.I)
+
+
 if __name__ == "__main__":
     init_db()
-    print("\\nZYRA V5.23.91 iniciada!")
+    print("\\nZYRA V5.23.93 iniciada!")
     print("Base de dados:", DB_PATH)
     print(f"Servidor pronto em {HOST}:{PORT}")
-    print("V5.23.91: Feed normal, Loops verticais e conteúdos integrados no perfil.")
+    print("V5.23.93: coração roxo de toque único e interações dos Loops melhoradas.")
     print("NOTA: mantém um Volume persistente no Railway para preservar a base de dados.")
     try:
         ThreadingHTTPServer((HOST, PORT), ZYRAHandler).serve_forever()
