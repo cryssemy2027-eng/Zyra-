@@ -9201,12 +9201,107 @@ HTML = HTML.replace('</body></html>', _ZYRA_V586_UI + '</body></html>', 1)
 HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.86</title>', HTML, count=1, flags=re.I)
 
 
+# ============================================================
+# ZYRA V5.23.87 — LOOPS REFERENCE UI + FEED CARD + STRICT OWNER
+# ============================================================
+_ZYRA_V587_PREV_POST = ZYRAHandler.do_POST
+def _zyra_v587_post(self):
+    # Final server-side authorization gate: personal Loop = exact author;
+    # Page Loop = exact Page owner. Editors/moderators are not authors.
+    if self.path in ('/api/social/loops/edit','/api/social/loops/delete'):
+        user=self.current_user()
+        if not user:
+            self.send_json(401,{'error':'Inicia sessão para continuar.'}); return
+        try:
+            data=self.read_json(); lid=int(data.get('loop_id',0)); kind='page' if data.get('kind')=='page' else 'user'
+        except Exception as e:
+            self.send_json(400,{'error':str(e)}); return
+        with connect_db() as db:
+            if kind=='user':
+                row=db.execute('SELECT user_id FROM social_loops WHERE id=?',(lid,)).fetchone()
+                allowed=bool(row and int(row['user_id'])==int(user['id']))
+            else:
+                row=db.execute('SELECT p.owner_id FROM zyra_page_loops l JOIN zyra_pages p ON p.id=l.page_id WHERE l.id=?',(lid,)).fetchone()
+                allowed=bool(row and int(row['owner_id'])==int(user['id']))
+        if not allowed:
+            self.send_json(403,{'error':'Só o autor original pode editar ou apagar este Loop.'}); return
+    return _ZYRA_V587_PREV_POST(self)
+ZYRAHandler.do_POST=_zyra_v587_post
+
+_ZYRA_V587_UI = r"""
+<style id="zyra-loops-v587-style">
+/* Visual de vídeo vertical: reserva espaço real para cabeçalho e navegação. */
+#loops{padding:0!important;overflow:hidden}
+#loops .title,#loops #zyraLoopStories{display:none!important}
+#loops #zyraLoopsFeed{height:calc(100dvh - 226px)!important;min-height:440px!important;max-height:none!important;overflow-y:auto!important;scroll-snap-type:y mandatory;overscroll-behavior-y:contain;padding:0 0 10px!important;scrollbar-width:none}
+#loops .zyra-loop-video-card{height:calc(100dvh - 226px)!important;min-height:440px!important;max-height:none!important;border:0!important;border-radius:0!important;margin:0!important;scroll-snap-align:start;background:#050307!important;position:relative!important;overflow:hidden!important}
+#loops .zyra-loop-video-card>video{position:absolute!important;inset:0!important;width:100%!important;height:100%!important;object-fit:cover!important;background:#050307}
+#loops .zyra-loop-video-overlay{position:absolute!important;left:14px!important;right:82px!important;bottom:18px!important;z-index:4!important;padding:52px 0 12px!important;background:linear-gradient(transparent,rgba(0,0,0,.48))!important;pointer-events:auto!important}
+#loops .zyra-loop-author{display:flex!important;align-items:center!important;gap:9px!important;margin-bottom:10px!important;text-shadow:0 1px 4px #000}
+#loops .zyra-loop-caption{font-size:14px!important;line-height:1.4!important;max-height:5.6em!important;overflow:hidden!important;text-shadow:0 1px 4px #000}
+#loops .zyra-loop-side-actions{position:absolute!important;right:9px!important;bottom:105px!important;z-index:6!important;width:58px!important;display:flex!important;flex-direction:column!important;align-items:center!important;gap:4px!important}
+#loops .zyra-loop-side-actions button{width:48px!important;height:48px!important;border-radius:50%!important;background:rgba(15,9,22,.68)!important;border:1px solid #ffffff55!important;display:grid!important;place-items:center!important;font-size:25px!important;backdrop-filter:blur(8px)}
+#loops .zyra-loop-side-actions small{font-size:10px!important;line-height:1.1!important;margin:0 0 8px!important;max-width:62px!important;text-align:center!important;text-shadow:0 1px 4px #000}
+#loops .zyra-loop-owner-tools{margin-top:9px!important;position:relative!important;z-index:8!important;pointer-events:auto!important}
+#loops .zyra-loop-owner-tools button{padding:7px 12px!important;border-radius:18px!important;background:#190d29df!important;border:1px solid #d65aff!important}
+#loops .zyra-loop-reaction-picker{position:absolute!important;right:58px!important;bottom:0!important;top:auto!important;z-index:20!important;max-width:calc(100vw - 90px)!important;overflow-x:auto!important}
+/* O antigo selo de versão nunca deve aparecer sobre o vídeo. */
+#loops [class*="version"],#loops [class*="build"],#loops .zyra-version-label{display:none!important}
+/* O Feed normal continua a ser um cartão, não um vídeo fullscreen. */
+.zyra-feed-loop{border-radius:16px!important;overflow:hidden!important;margin:8px 0 16px!important}
+.zyra-feed-loop .zyra-feed-loop-video{width:100%!important;max-height:460px!important;aspect-ratio:9/16!important;object-fit:contain!important;background:#050307!important}
+.zyra-feed-loop .postactions{display:flex!important;justify-content:space-around!important;align-items:center!important;min-height:48px!important;background:#171020!important}
+.zyra-feed-loop .postactions button{flex:1!important;padding:10px 4px!important;font-size:13px!important}
+@media(max-width:480px){
+ #loops #zyraLoopsFeed{height:calc(100dvh - 205px - env(safe-area-inset-bottom))!important;min-height:390px!important}
+ #loops .zyra-loop-video-card{height:calc(100dvh - 205px - env(safe-area-inset-bottom))!important;min-height:390px!important}
+ #loops .zyra-loop-video-overlay{left:12px!important;right:72px!important;bottom:14px!important}
+ #loops .zyra-loop-side-actions{right:6px!important;bottom:95px!important}
+}
+</style>
+<script id="zyra-loops-v587-script">
+(function(){
+ const me=()=>Number((typeof currentUser!=='undefined'&&currentUser?.id)||window.currentUser?.id||window.currentUserId||0);
+ const isOwner=x=>{const my=me();if(!my||!x)return false;return x.page_id?Number(x.page_owner_id||x.owner_id||0)===my:Number(x.user_id||x.owner_id||0)===my};
+ // Corrige ferramentas no ecrã de Loops: só o autor real recebe os botões.
+ const oldEnhance=window.zyraLoopEnhanceCards585;
+ window.zyraLoopEnhanceCards585=function(){
+   document.querySelectorAll('#zyraLoopsFeed .zyra-loop-video-card').forEach(card=>{
+     const id=Number(card.dataset.loopId||card.getAttribute('data-loop-id')||0),kind=card.dataset.loopKind||'user';
+     const x=(window.zyraLoopsLastItems585||[]).find(v=>Number(v.id)===id&&((v.page_id?'page':'user')===kind));
+     const existing=card.querySelector('.zyra-loop-owner-tools');if(existing)existing.remove();
+     if(!x||!isOwner(x))return;
+     const overlay=card.querySelector('.zyra-loop-video-overlay');if(!overlay)return;
+     const tools=document.createElement('div');tools.className='zyra-loop-owner-tools';
+     const arg=v=>JSON.stringify(String(v||'')).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');
+     tools.innerHTML=`<button type="button" onclick="editZYRALoop585(${id},'${kind}',${arg(x.title)},${arg(x.caption)},${arg(x.tags)})">Editar</button><button type="button" onclick="deleteZYRALoop585(${id},'${kind}')">Apagar</button>`;
+     overlay.appendChild(tools);
+   });
+ };
+ // Não apresentar botão Seguir no Loop do próprio utilizador/Página.
+ document.addEventListener('DOMContentLoaded',()=>{
+   document.querySelectorAll('#zyraLoopsFeed .zyra-loop-video-card').forEach(card=>{
+     const id=Number(card.dataset.loopId||0),kind=card.dataset.loopKind||'user';
+     const x=(window.zyraLoopsLastItems585||[]).find(v=>Number(v.id)===id&&((v.page_id?'page':'user')===kind));
+     if(x&&isOwner(x))card.querySelectorAll('.zyra-loop-follow,.follow-loop,.zyra-follow-author').forEach(b=>b.remove());
+   });
+ });
+ // Evita que um seletor de reações antigo fique preso aberto após renderização.
+ document.addEventListener('scroll',e=>{if(e.target?.id==='zyraLoopsFeed')document.querySelectorAll('.zyra-loop-reaction-picker').forEach(p=>p.remove())},true);
+})();
+</script>
+"""
+HTML = HTML.replace('</body></html>', _ZYRA_V587_UI + '</body></html>', 1)
+HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.87</title>', HTML, count=1, flags=re.I)
+
+
+
 if __name__ == "__main__":
     init_db()
-    print("\\nZYRA V5.23.86 iniciada!")
+    print("\\nZYRA V5.23.87 iniciada!")
     print("Base de dados:", DB_PATH)
     print(f"Servidor pronto em {HOST}:{PORT}")
-    print("Loops V5.23.86: autoria protegida, reações personalizadas e Feed integrado.")
+    print("Loops V5.23.87: visual vertical, Feed normal separado e autorização estrita do autor.")
     print("NOTA: mantém um Volume persistente no Railway para preservar a base de dados.")
     try:
         ThreadingHTTPServer((HOST, PORT), ZYRAHandler).serve_forever()
