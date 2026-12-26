@@ -4477,7 +4477,7 @@ def _zyra_v530_get(self):
         if not user: self.send_json(401,{'error':'Inicia sessão para continuar.'}); return
         with connect_db() as db:
             if route == '/api/social/loops/feed':
-                rows=db.execute("""SELECT l.id,l.user_id,l.caption,l.video_data,l.mime_type,l.created_at,l.title,l.tags,l.cover_data,u.name,
+                rows=db.execute("""SELECT l.id,l.user_id,l.caption,l.mime_type,l.created_at,l.title,l.tags,l.cover_data,u.name,
                   (SELECT state_json FROM user_states s WHERE s.user_id=u.id) profile_state,
                   0 AS page_id,'' AS page_name,
                   EXISTS(SELECT 1 FROM social_loop_seen v WHERE v.user_id=? AND v.loop_id=l.id) seen
@@ -4494,7 +4494,7 @@ def _zyra_v530_get(self):
                     item['time']=time.strftime('%d/%m/%Y %H:%M',time.localtime(item['created_at']))
                     item['new_loop']=not bool(item['seen'])
                     result.append(item)
-                page_rows=db.execute("""SELECT l.id,l.page_id,l.caption,l.video_data,l.mime_type,l.created_at,l.title,l.tags,l.cover_data,p.name,
+                page_rows=db.execute("""SELECT l.id,l.page_id,l.caption,l.mime_type,l.created_at,l.title,l.tags,l.cover_data,p.name,
                   p.avatar, p.owner_id, EXISTS(SELECT 1 FROM zyra_page_loop_seen v WHERE v.user_id=? AND v.loop_id=l.id) seen
                   FROM zyra_page_loops l JOIN zyra_pages p ON p.id=l.page_id
                   WHERE l.page_id IN (SELECT page_id FROM zyra_page_follows WHERE user_id=?) OR p.owner_id=?
@@ -8867,7 +8867,7 @@ _ZYRA_V52384_LOOPS_UX = r"""
  }
  function renderCard(x){const id=Number(x.id),kind=loopKind(x),avatar=x.avatar?`<img src="${esc(x.avatar)}" alt="">`:esc((x.name||'Z').slice(0,1).toUpperCase());
   return `<article class="zyra-loop-video-card" data-loop-kind="${kind}" data-loop-id="${id}">
-   <video playsinline webkit-playsinline preload="metadata" muted loop src="${esc(x.video_data)}" onclick="zyraToggleLoopPlayback52383(this)" onplay="markZYRALoopSeen530(${id},'${kind}')" ontimeupdate="zyraUpdateLoopProgress52383(this)" onerror="this.closest('.zyra-loop-video-card')?.classList.add('video-error')"></video>
+   <video playsinline webkit-playsinline preload="none" muted loop src="${esc(x.video_data)}" onclick="zyraToggleLoopPlayback52383(this)" onplay="markZYRALoopSeen530(${id},'${kind}')" ontimeupdate="zyraUpdateLoopProgress52383(this)" onerror="this.closest('.zyra-loop-video-card')?.classList.add('video-error')"></video>
    <div class="zyra-loop-playhint">▶</div>
    <div class="zyra-loop-tools"><button title="Som" aria-label="Ativar ou desativar som" onclick="zyraToggleLoopSound52383(this)">🔇</button><button title="Ecrã inteiro" aria-label="Ecrã inteiro" onclick="zyraFullscreenLoop52383(this)">⛶</button></div>
    <div class="zyra-loop-video-overlay"><div class="zyra-loop-author"><span class="avatar">${avatar}</span><span style="min-width:0"><b>${esc(x.name||x.page_name||'ZYRA')}</b><small class="small" style="display:block">${esc(x.time||'')} · 🌐 Público</small></span>${authorFollow(x)}</div><div class="zyra-loop-caption">${esc(x.caption||'')}</div></div>
@@ -10138,15 +10138,338 @@ HTML = HTML.replace('</body></html>', _ZYRA_V596_UI + '</body></html>', 1)
 HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.96</title>', HTML, count=1, flags=re.I)
 
 
+
+# ============================================================
+# ZYRA V5.23.97 — upload binário eficiente + navegação SMS robusta
+# Mantém o esquema SQLite e a barra inferior existentes.
+# ============================================================
+_ZYRA_V597_PREV_POST = ZYRAHandler.do_POST
+
+def _zyra_v597_post(self):
+    if self.path.split("?", 1)[0] == "/api/social/loops/upload-binary":
+        import base64
+        from urllib.parse import urlparse, parse_qs
+        user = self.current_user()
+        if not user:
+            self.send_json(401, {"error": "Inicia sessão para publicar um Loop."})
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            mime = str(self.headers.get("Content-Type", "")).lower().split(";", 1)[0].strip()
+            if mime not in ("video/mp4", "video/webm", "video/quicktime"):
+                self.send_json(415, {"error": "Formato não suportado. Escolhe MP4, WebM ou MOV."})
+                return
+            if length <= 0 or length > 9 * 1024 * 1024:
+                self.send_json(413, {"error": "O vídeo deve ter no máximo 9 MB."})
+                return
+            raw = self.rfile.read(length)
+            if len(raw) != length:
+                self.send_json(400, {"error": "O envio do vídeo foi interrompido. Tenta novamente com uma ligação estável."})
+                return
+            parsed = urlparse(self.path)
+            q = parse_qs(parsed.query)
+            title = str((q.get("title") or [""])[0]).strip()[:100]
+            caption = str((q.get("caption") or [""])[0]).strip()[:1000]
+            tags = str((q.get("tags") or [""])[0]).strip()[:500]
+            audience = str((q.get("audience") or ["public"])[0])
+            if audience not in ("public", "friends", "private"):
+                audience = "public"
+            if not title and not caption:
+                self.send_json(400, {"error": "Adiciona um título ou uma descrição ao Loop."})
+                return
+            page_id = int((q.get("page_id") or ["0"])[0] or 0)
+            video_data = "data:" + mime + ";base64," + base64.b64encode(raw).decode("ascii")
+            now = time.time()
+            with connect_db() as db:
+                if page_id:
+                    allowed = db.execute(
+                        "SELECT 1 FROM zyra_page_members WHERE page_id=? AND user_id=? AND role IN ('admin','editor')",
+                        (page_id, user["id"])
+                    ).fetchone()
+                    if not allowed:
+                        self.send_json(403, {"error": "Não tens permissão para publicar pela Página selecionada."})
+                        return
+                    cur = db.execute(
+                        """INSERT INTO zyra_page_loops
+                           (page_id,caption,video_data,mime_type,created_at,title,tags,cover_data)
+                           VALUES(?,?,?,?,?,?,?,?)""",
+                        (page_id, caption, video_data, mime, now, title, tags, "")
+                    )
+                else:
+                    cur = db.execute(
+                        """INSERT INTO social_loops
+                           (user_id,caption,video_data,mime_type,audience,created_at,title,tags,cover_data)
+                           VALUES(?,?,?,?,?,?,?,?,?)""",
+                        (user["id"], caption, video_data, mime, audience, now, title, tags, "")
+                    )
+                loop_id = cur.lastrowid
+            self.send_json(201, {"ok": True, "loop_id": loop_id, "page_id": page_id or None})
+            return
+        except Exception as exc:
+            traceback.print_exc()
+            self.send_json(500, {"error": "Não foi possível guardar o vídeo. O ficheiro original continua no teu telemóvel; tenta novamente."})
+            return
+    return _ZYRA_V597_PREV_POST(self)
+
+ZYRAHandler.do_POST = _zyra_v597_post
+
+_ZYRA_V597_UI = r"""
+<style id="zyra-v597-stability">
+/* Feedback táctil imediato sem alterar dimensões ou posição da navegação. */
+.bottom .navbtn:active,.tabs .tab:active{transform:scale(.94);opacity:.72}
+.bottom .navbtn,.tabs .tab{transition:transform .12s ease,opacity .12s ease}
+.zyra-upload-status{display:none;margin:9px 0;padding:11px 13px;border:1px solid #71338e;border-radius:12px;background:#1b1028;color:#f5eaff;font-size:13px}
+.zyra-upload-status.show{display:block}
+</style>
+<script id="zyra-v597-stability-js">
+(function(){
+  const $=id=>document.getElementById(id);
+  const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  /* Substitui o input para remover o antigo listener que convertia o vídeo inteiro
+     para Data URL no Android e bloqueava a memória do navegador. */
+  const oldVideo=$('zyra585Video');
+  if(oldVideo){
+    const fresh=oldVideo.cloneNode(true);
+    oldVideo.replaceWith(fresh);
+    fresh.addEventListener('change',()=>{
+      const file=fresh.files&&fresh.files[0];
+      window.zyraBinaryLoopFile=file||null;
+      if(!file)return;
+      if(!['video/mp4','video/webm','video/quicktime'].includes(file.type)){
+        toast('Escolhe MP4, WebM ou MOV.');fresh.value='';window.zyraBinaryLoopFile=null;return;
+      }
+      if(file.size>9*1024*1024){
+        toast('O vídeo deve ter no máximo 9 MB.');fresh.value='';window.zyraBinaryLoopFile=null;return;
+      }
+      try{
+        const preview=$('zyra585VideoPreview');
+        if(window.zyraBinaryPreviewUrl)URL.revokeObjectURL(window.zyraBinaryPreviewUrl);
+        window.zyraBinaryPreviewUrl=URL.createObjectURL(file);
+        if(preview){preview.src=window.zyraBinaryPreviewUrl;preview.style.display='block';}
+        toast('Vídeo selecionado. Podes adicionar a descrição e publicar.');
+      }catch(e){toast('Não foi possível pré-visualizar o vídeo.')}
+    });
+  }
+
+  const oldPublish=window.publishZYRALoop585;
+  window.publishZYRALoop585=async function(){
+    const heading=$('zyra585Heading')?.textContent||'';
+    const editing=/Editar Loop/i.test(heading);
+    const title=$('zyra585Title')?.value.trim()||'';
+    const caption=$('zyra585Caption')?.value.trim()||'';
+    const tags=$('zyra585Tags')?.value.trim()||'';
+    const audience=$('zyra585Audience')?.value||'public';
+    const button=$('zyra585Publish');
+    if(editing){return oldPublish.apply(this,arguments);}
+    const file=window.zyraBinaryLoopFile;
+    if(!file){toast('Seleciona primeiro o vídeo.');return;}
+    if(!title&&!caption){toast('Adiciona um título ou uma descrição ao Loop.');return;}
+    if(button){button.disabled=true;button.textContent='A enviar vídeo…';}
+    let status=$('zyra597UploadStatus');
+    if(!status){
+      status=document.createElement('div');status.id='zyra597UploadStatus';status.className='zyra-upload-status';
+      $('zyra585Video')?.insertAdjacentElement('afterend',status);
+    }
+    status.classList.add('show');
+    status.textContent='A enviar o vídeo sem bloquear a página. Mantém esta janela aberta…';
+    try{
+      const pageId=Number(localStorage.getItem('zyra_active_page_id')||0)||0;
+      const params=new URLSearchParams({title,caption,tags,audience});
+      if(pageId)params.set('page_id',String(pageId));
+      const response=await fetch('/api/social/loops/upload-binary?'+params.toString(),{
+        method:'POST',credentials:'same-origin',
+        headers:{'Content-Type':file.type},
+        body:file
+      });
+      let result={};try{result=await response.json()}catch(e){}
+      if(!response.ok)throw new Error(result.error||'Falha ao enviar o vídeo.');
+      toast('Loop publicado com sucesso!');
+      window.zyraBinaryLoopFile=null;
+      if($('zyra585Video'))$('zyra585Video').value='';
+      if(window.zyraBinaryPreviewUrl){URL.revokeObjectURL(window.zyraBinaryPreviewUrl);window.zyraBinaryPreviewUrl='';}
+      if(typeof window.closeZYRALoopComposer585==='function')window.closeZYRALoopComposer585();
+      if(typeof window.go==='function')window.go('loops');
+      if(typeof window.loadZYRALoops530==='function')await window.loadZYRALoops530();
+    }catch(error){
+      status.textContent=error.message||'Não foi possível publicar o vídeo. O vídeo original continua no teu telemóvel.';
+      toast(status.textContent);
+    }finally{
+      if(button){button.disabled=false;button.textContent='Publicar Loop';}
+    }
+  };
+
+  /* Mantém a navegação SMS original. A causa do bloqueio global era o payload excessivo dos vídeos. */
+})();
+</script>
+"""
+HTML = HTML.replace('</body></html>', _ZYRA_V597_UI + '</body></html>', 1)
+HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.97</title>', HTML, count=1, flags=re.I)
+
+
+# ============================================================
+# ZYRA V5.23.98 — estabilidade global, streaming de vídeo e carregamento sob demanda
+# ============================================================
+_ZYRA_V598_PREV_GET = ZYRAHandler.do_GET
+
+def _zyra_v598_get(self):
+    from urllib.parse import urlparse, parse_qs
+    import base64
+    parsed = urlparse(self.path)
+    route = parsed.path
+    if route == '/api/social/loops/video':
+        user = self.current_user()
+        if not user:
+            self.send_error(401, 'Inicia sessão para ver este Loop.')
+            return
+        q = parse_qs(parsed.query)
+        try:
+            loop_id = int((q.get('id') or ['0'])[0])
+            kind = 'page' if (q.get('kind') or ['user'])[0] == 'page' else 'user'
+            if loop_id <= 0:
+                raise ValueError()
+        except Exception:
+            self.send_error(400, 'Loop inválido.')
+            return
+        with connect_db() as db:
+            if kind == 'page':
+                row = db.execute("SELECT l.video_data,l.mime_type,p.owner_id,l.page_id FROM zyra_page_loops l JOIN zyra_pages p ON p.id=l.page_id WHERE l.id=?", (loop_id,)).fetchone()
+                if not row:
+                    self.send_error(404, 'Loop não encontrado.')
+                    return
+                allowed = int(row['owner_id']) == int(user['id']) or bool(db.execute('SELECT 1 FROM zyra_page_members WHERE page_id=? AND user_id=?', (row['page_id'], user['id'])).fetchone()) or bool(db.execute('SELECT 1 FROM zyra_page_follows WHERE page_id=? AND user_id=?', (row['page_id'], user['id'])).fetchone())
+            else:
+                row = db.execute('SELECT video_data,mime_type,user_id,audience FROM social_loops WHERE id=?', (loop_id,)).fetchone()
+                if not row:
+                    self.send_error(404, 'Loop não encontrado.')
+                    return
+                owner = int(row['user_id']) == int(user['id'])
+                friends = bool(db.execute('SELECT 1 FROM friendships WHERE (user_low=? AND user_high=?) OR (user_high=? AND user_low=?)', (user['id'], row['user_id'], user['id'], row['user_id'])).fetchone())
+                audience = row['audience'] or 'public'
+                allowed = owner or audience == 'public' or (audience == 'friends' and friends)
+            if not allowed:
+                self.send_error(403, 'Não tens permissão para ver este Loop.')
+                return
+            stored = row['video_data'] or ''
+            mime = row['mime_type'] or 'video/mp4'
+        try:
+            if isinstance(stored, bytes):
+                raw = stored
+            else:
+                value = str(stored)
+                if value.startswith('data:') and ',' in value:
+                    value = value.split(',', 1)[1]
+                raw = base64.b64decode(value, validate=False)
+            total = len(raw)
+            if not total:
+                self.send_error(404, 'Vídeo vazio.')
+                return
+            start, end, status = 0, total - 1, 200
+            range_header = self.headers.get('Range', '')
+            if range_header.startswith('bytes='):
+                a, _, b = range_header[6:].split(',', 1)[0].strip().partition('-')
+                if a:
+                    start = int(a)
+                    end = int(b) if b else total - 1
+                else:
+                    start = max(0, total - int(b or 0))
+                if start >= total or end < start:
+                    self.send_response(416)
+                    self.send_header('Content-Range', f'bytes */{total}')
+                    self.send_header('Content-Length', '0')
+                    self.end_headers()
+                    return
+                end = min(end, total - 1)
+                status = 206
+            chunk = raw[start:end + 1]
+            self.send_response(status)
+            self.send_header('Content-Type', mime)
+            self.send_header('Content-Length', str(len(chunk)))
+            self.send_header('Accept-Ranges', 'bytes')
+            self.send_header('Cache-Control', 'private, max-age=3600')
+            self.send_header('X-Content-Type-Options', 'nosniff')
+            if status == 206:
+                self.send_header('Content-Range', f'bytes {start}-{end}/{total}')
+            self.end_headers()
+            self.wfile.write(chunk)
+        except (BrokenPipeError, ConnectionResetError):
+            return
+        except Exception:
+            traceback.print_exc()
+            self.send_error(500, 'Não foi possível transmitir o vídeo.')
+        return
+    if route == '/api/social/loops/feed':
+        user = self.current_user()
+        if not user:
+            return _ZYRA_V598_PREV_GET(self)
+        captured = {}
+        original_send = self.send_json
+        def capture(status, payload, *args, **kwargs):
+            if status == 200 and isinstance(payload, dict) and isinstance(payload.get('loops'), list):
+                captured['payload'] = payload
+                return None
+            return original_send(status, payload, *args, **kwargs)
+        self.send_json = capture
+        try:
+            _ZYRA_V598_PREV_GET(self)
+        finally:
+            self.send_json = original_send
+        payload = captured.get('payload')
+        if payload is None:
+            return
+        for item in payload.get('loops', []):
+            kind = 'page' if item.get('page_id') else 'user'
+            item.pop('video_data', None)
+            item['video_data'] = f"/api/social/loops/video?id={int(item.get('id') or 0)}&kind={kind}"
+        original_send(200, payload)
+        return
+    return _ZYRA_V598_PREV_GET(self)
+
+ZYRAHandler.do_GET = _zyra_v598_get
+
+_ZYRA_V598_UI = r"""
+<style id="zyra-v598-global-stability">
+#zyraLoopsFeed video{max-width:100%;background:#000}
+button,.navbtn,.tab{-webkit-tap-highlight-color:rgba(190,55,255,.22);touch-action:manipulation}
+button:focus-visible,.navbtn:focus-visible,.tab:focus-visible{outline:2px solid #d45aff;outline-offset:2px}
+</style>
+<script id="zyra-v598-global-stability-js">
+(function(){
+  if(!('IntersectionObserver' in window))return;
+  let observer=null;
+  function bind(){
+    const root=document.getElementById('zyraLoopsFeed');
+    if(!root)return;
+    if(observer)observer.disconnect();
+    observer=new IntersectionObserver(entries=>entries.forEach(entry=>{
+      const video=entry.target.querySelector('video');
+      if(!video)return;
+      if(entry.isIntersecting&&entry.intersectionRatio>=.65){
+        root.querySelectorAll('video').forEach(other=>{if(other!==video)other.pause()});
+        video.play().catch(()=>{});
+      }else video.pause();
+    }),{root:null,threshold:[.2,.65,.9]});
+    root.querySelectorAll('.zyra-loop-video-card').forEach(card=>observer.observe(card));
+  }
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)document.querySelectorAll('#zyraLoopsFeed video').forEach(v=>v.pause())});
+  document.addEventListener('zyra:loops-updated',bind);
+  const root=document.getElementById('zyraLoopsFeed');
+  if(root)new MutationObserver(bind).observe(root,{childList:true,subtree:true});
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',bind,{once:true});else bind();
+})();
+</script>
+"""
+HTML = HTML.replace('</body></html>', _ZYRA_V598_UI + '</body></html>', 1)
+HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.98</title>', HTML, count=1, flags=re.I)
+
+
 if __name__ == "__main__":
     init_db()
-    print("\\nZYRA V5.23.96 iniciada!")
+    print("\nZYRA V5.23.98 iniciada!")
     print("Base de dados:", DB_PATH)
     print(f"Servidor pronto em {HOST}:{PORT}")
-    print("V5.23.96: ícones de interação brancos por padrão e roxos após interação real.")
+    print("V5.23.98: feed de Loops leve, vídeo transmitido sob demanda e navegação sem bloqueio por Base64 no feed.")
     print("NOTA: mantém um Volume persistente no Railway para preservar a base de dados.")
     try:
         ThreadingHTTPServer((HOST, PORT), ZYRAHandler).serve_forever()
     except KeyboardInterrupt:
-        print("\\nServidor ZYRA encerrado.")
-
+        print("\nServidor ZYRA encerrado.")
