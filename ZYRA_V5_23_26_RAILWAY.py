@@ -9296,6 +9296,113 @@ HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.87</title
 
 
 
+
+# ============================================================
+# ZYRA V5.23.88 — FEED IMERSIVO + AÇÕES LATERAIS
+# Mantém integralmente a barra inferior existente e as APIs.
+# ============================================================
+_ZYRA_V588_UI = r"""
+<style id="zyra-feed-reference-v588">
+/* Navegação de conteúdo do feed — não toca na navegação inferior. */
+.zyra-feed-tabs{display:flex;align-items:center;gap:22px;overflow-x:auto;white-space:nowrap;padding:13px 16px 11px;margin:0 -12px 10px;background:linear-gradient(90deg,#100817,#08040e);border-bottom:1px solid #382044;scrollbar-width:none}
+.zyra-feed-tabs button{border:0;background:transparent;color:#d7c9df;font-weight:700;font-size:15px;padding:3px 0 9px;position:relative}
+.zyra-feed-tabs button.active{color:#f2b5ff}
+.zyra-feed-tabs button.active:after{content:"";position:absolute;left:0;right:0;bottom:0;height:3px;border-radius:4px;background:linear-gradient(90deg,#8b20ff,#ed35c7)}
+/* Cartões do Feed com composição vertical e ações na lateral direita. */
+#feed .zyra-reference-post{position:relative;isolation:isolate;min-height:min(78vh,780px);margin:10px 0 18px!important;padding:0!important;overflow:hidden!important;border:1px solid #382044!important;border-radius:18px!important;background:#08040e!important;display:flex;flex-direction:column;justify-content:flex-end}
+#feed .zyra-reference-post .posthead{position:absolute;left:12px;right:76px;top:12px;z-index:5;padding:0!important;background:linear-gradient(180deg,#08040ebd,transparent);border:0!important}
+#feed .zyra-reference-post .post-user-link{color:#fff!important}
+#feed .zyra-reference-post .posttext{position:relative;z-index:3;margin:0 76px 8px 14px!important;padding:40px 0 4px;color:#fff!important;font-size:15px!important;line-height:1.4;text-shadow:0 1px 5px #000}
+#feed .zyra-reference-post .postimg{position:absolute;inset:0;width:100%!important;height:100%!important;max-height:none!important;object-fit:cover!important;border-radius:0!important;background:#050307}
+#feed .zyra-reference-post .postplaceholder{position:absolute;inset:0;display:grid;place-items:center;background:radial-gradient(ellipse at 30% 30%,#35134c,#08040e 65%);color:#b889d0}
+#feed .zyra-reference-post .zyra-engagement{position:relative;z-index:4;margin:0 76px 8px 14px;color:#fff;text-shadow:0 1px 4px #000}
+#feed .zyra-reference-post .zyra-post-actions{display:none!important}
+#feed .zyra-reference-post .zyra-side-rail{position:absolute;z-index:8;right:8px;top:50%;transform:translateY(-35%);width:58px;display:flex;flex-direction:column;align-items:center;gap:9px}
+#feed .zyra-reference-post .zyra-side-rail>button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;width:52px;min-height:48px;padding:3px;border:0;background:transparent;color:#fff;font-size:12px;font-weight:700;text-shadow:0 1px 4px #000}
+#feed .zyra-reference-post .zyra-side-rail .zyra-action-icon{width:34px;height:34px;display:grid;place-items:center}
+#feed .zyra-reference-post .zyra-side-rail .zyra-action-icon svg{width:31px;height:31px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;filter:drop-shadow(0 1px 3px #000)}
+#feed .zyra-reference-post .zyra-side-rail button.on{color:#ed35c7}
+#feed .zyra-reference-post .zyra-side-rail .post-menu-trigger{width:46px;height:46px;min-height:46px;border-radius:50%;background:linear-gradient(135deg,#8b20ff,#ed35c7);font-size:26px;text-shadow:none;border:1px solid #ffffff66}
+#feed .zyra-reference-post .post-menu{position:absolute;right:54px;top:auto;bottom:0;z-index:20;width:205px;background:#190f24f5;border:1px solid #8b20ff;border-radius:15px;box-shadow:0 10px 35px #000c}
+#feed .zyra-reference-post .post-menu button{color:#fff;text-shadow:none}
+#feed .zyra-reference-post .post-menu button.danger{color:#ff9bb5}
+#feed .zyra-reference-post .zyra-post-author-bottom{position:relative;z-index:4;display:flex;align-items:center;gap:8px;margin:0 76px 13px 14px;color:#fff;font-weight:750;text-shadow:0 1px 5px #000}
+#feed .zyra-reference-post .zyra-post-author-bottom .avatar{width:34px;height:34px;flex:0 0 34px}
+#feed .zyra-reference-post .comments{position:relative;z-index:12;margin:0 70px 10px 10px;background:#160d20ee;border:1px solid #754095;border-radius:14px;padding:10px;max-height:38vh;overflow:auto}
+#feed .zyra-reference-post .comments input{background:#261832;color:#fff}
+#feed .zyra-feed-loop{position:relative!important;min-height:min(82vh,820px)!important;margin:10px 0 18px!important;border:0!important;border-radius:16px!important;background:#050307!important;overflow:hidden!important}
+#feed .zyra-feed-loop .zyra-feed-loop-video{position:absolute!important;inset:0!important;width:100%!important;height:100%!important;max-height:none!important;aspect-ratio:auto!important;object-fit:cover!important;background:#050307!important}
+#feed .zyra-feed-loop .posthead{position:absolute!important;top:12px!important;left:12px!important;right:76px!important;z-index:6!important;background:linear-gradient(#0009,transparent)!important}
+#feed .zyra-feed-loop .posttext,#feed .zyra-feed-loop .zyra-feed-loop-tags,#feed .zyra-feed-loop .zyra-feed-loop-label{position:relative;z-index:4;margin-left:12px!important;margin-right:75px!important;color:#fff!important;text-shadow:0 1px 5px #000}
+#feed .zyra-feed-loop .posttext{margin-top:auto!important;padding-top:55vh!important}
+#feed .zyra-feed-loop .postactions{position:absolute!important;right:8px!important;top:50%!important;transform:translateY(-35%)!important;width:58px!important;display:flex!important;flex-direction:column!important;align-items:center!important;gap:9px!important;background:transparent!important;z-index:8!important}
+#feed .zyra-feed-loop .postactions button{width:52px!important;min-height:48px!important;padding:3px!important;background:transparent!important;border:0!important;color:#fff!important;font-size:11px!important}
+#feed .zyra-feed-loop .posthead .dots{background:linear-gradient(135deg,#8b20ff,#ed35c7)!important;border-radius:50%!important;width:42px!important;height:42px!important}
+@media(max-width:480px){
+ #feed .zyra-reference-post{min-height:calc(82dvh - 8px)!important}
+ #feed .zyra-feed-loop{min-height:calc(84dvh - 8px)!important}
+ #feed .zyra-reference-post .zyra-side-rail,#feed .zyra-feed-loop .postactions{right:5px!important}
+}
+</style>
+<script id="zyra-feed-reference-v588">
+(function(){
+ const original=window.socialPostCard;
+ if(typeof original==='function'&&!original.__zyraV588){
+  const wrapped=function(p){
+   const html=original.apply(this,arguments);
+   const tpl=document.createElement('template');tpl.innerHTML=html.trim();
+   const card=tpl.content.firstElementChild;if(!card)return html;
+   card.classList.add('zyra-reference-post');
+   const head=card.querySelector('.posthead');
+   const user=head?.querySelector('.post-user-link');
+   const trigger=head?.querySelector('.post-menu-trigger');
+   const menu=head?.querySelector('.post-menu');
+   const actions=card.querySelector('.zyra-post-actions');
+   if(actions){
+    const buttons=Array.from(actions.querySelectorAll(':scope > button'));
+    const rail=document.createElement('div');rail.className='zyra-side-rail';
+    buttons.slice(0,3).forEach(b=>{b.querySelector('.zyra-action-label')?.remove();rail.appendChild(b)});
+    if(trigger){rail.appendChild(trigger);trigger.setAttribute('aria-label','Mais opções');}
+    if(menu)rail.appendChild(menu);
+    card.appendChild(rail);
+    // Guardar fica dentro dos três pontos; a ação duplicada sai da barra lateral.
+    actions.remove();
+   }
+   if(user){
+    const author=document.createElement('div');author.className='zyra-post-author-bottom';
+    author.appendChild(user.cloneNode(true));card.appendChild(author);
+    user.remove();
+   }
+   return card.outerHTML;
+  };
+  wrapped.__zyraV588=true;window.socialPostCard=wrapped;
+ }
+ function addFeedTabs(){
+  const home=document.getElementById('home'),feed=document.getElementById('feed');
+  if(!home||!feed||home.querySelector('.zyra-feed-tabs'))return;
+  const tabs=document.createElement('nav');tabs.className='zyra-feed-tabs';tabs.setAttribute('aria-label','Categorias do feed');
+  tabs.innerHTML='<button type="button" class="active" data-feed-tab="for-you">Para você</button><button type="button" data-feed-tab="following">Seguindo</button><button type="button" data-feed-tab="friends">Amigos</button><button type="button" data-feed-tab="novela">Novela</button>';
+  tabs.addEventListener('click',e=>{
+   const b=e.target.closest('button[data-feed-tab]');if(!b)return;
+   tabs.querySelectorAll('button').forEach(x=>x.classList.toggle('active',x===b));
+   const key=b.dataset.feedTab;
+   if(key==='for-you'){window.loadSocialFeed?.(true);return;}
+   if(key==='following'){window.loadSocialFeed?.(true);window.toast?.('A seleção Seguindo será ligada ao filtro de contas seguidas na próxima etapa.');return;}
+   if(key==='friends'){window.loadSocialFeed?.(true);window.toast?.('A seleção Amigos será ligada ao filtro de amizades na próxima etapa.');return;}
+   window.toast?.('A área Novela ainda não tem uma categoria de publicações configurada.');
+  });
+  feed.parentNode.insertBefore(tabs,feed);
+ }
+ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',addFeedTabs);else addFeedTabs();
+ const mo=new MutationObserver(()=>{document.querySelectorAll('#feed .zyra-feed-loop').forEach(card=>card.classList.add('zyra-feed-loop'));});
+ mo.observe(document.getElementById('feed')||document.body,{childList:true,subtree:true});
+})();
+</script>
+"""
+HTML = HTML.replace('</body></html>', _ZYRA_V588_UI + '</body></html>', 1)
+HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.88</title>', HTML, count=1, flags=re.I)
+
+
 if __name__ == "__main__":
     init_db()
     print("\\nZYRA V5.23.87 iniciada!")
