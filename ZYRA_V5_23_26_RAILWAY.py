@@ -9403,6 +9403,108 @@ HTML = HTML.replace('</body></html>', _ZYRA_V588_UI + '</body></html>', 1)
 HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.88</title>', HTML, count=1, flags=re.I)
 
 
+
+# ============================================================
+# ZYRA V5.23.90 — FEED NORMAL + LOOPS + PERFIS
+# ============================================================
+_ZYRA_V590_UI = r"""
+<style id="zyra-v590-feed-profile">
+/* Remover as categorias adicionadas indevidamente. Os ícones superiores e a
+   barra inferior original não são alterados. */
+.zyra-feed-tabs{display:none!important}
+/* Publicações normais: imagem/vídeo no cartão e interações abaixo, estilo social. */
+#feed .zyra-reference-post:not(.zyra-feed-loop){position:relative!important;min-height:0!important;height:auto!important;overflow:hidden!important;border:1px solid #51276b!important;border-radius:19px!important;background:linear-gradient(145deg,#1d1029,#100a19)!important;margin:8px 0 16px!important}
+#feed .zyra-reference-post:not(.zyra-feed-loop) .postimg,
+#feed .zyra-reference-post:not(.zyra-feed-loop) video{position:relative!important;inset:auto!important;width:100%!important;height:auto!important;max-height:520px!important;min-height:0!important;aspect-ratio:auto!important;object-fit:contain!important;background:#050307!important}
+#feed .zyra-reference-post:not(.zyra-feed-loop) .posttext{position:static!important;margin:0!important;padding:10px 14px 12px!important;color:inherit!important;text-shadow:none!important}
+#feed .zyra-reference-post:not(.zyra-feed-loop) .zyra-post-author-bottom{display:none!important}
+#feed .zyra-reference-post:not(.zyra-feed-loop) .zyra-side-rail{position:static!important;transform:none!important;width:auto!important;display:flex!important;flex-direction:row!important;justify-content:space-around!important;align-items:center!important;gap:3px!important;padding:7px 4px!important;border-top:1px solid #432254!important;background:#171020!important}
+#feed .zyra-reference-post:not(.zyra-feed-loop) .zyra-side-rail>button:not(.post-menu-trigger){position:static!important;width:auto!important;min-width:0!important;min-height:40px!important;flex:1!important;display:flex!important;flex-direction:row!important;align-items:center!important;justify-content:center!important;gap:6px!important;padding:7px 3px!important;color:#e7d7f1!important;background:transparent!important;text-shadow:none!important;font-size:12px!important}
+#feed .zyra-reference-post:not(.zyra-feed-loop) .zyra-side-rail .zyra-action-icon{width:24px!important;height:24px!important;font-size:20px!important}
+#feed .zyra-reference-post:not(.zyra-feed-loop) .zyra-side-rail .post-menu-trigger{position:absolute!important;right:10px!important;top:8px!important;width:36px!important;height:36px!important;min-height:36px!important;border-radius:50%!important;background:#251431!important;color:#fff!important}
+#feed .zyra-reference-post:not(.zyra-feed-loop) .post-menu{right:8px!important;top:45px!important;bottom:auto!important;z-index:30!important}
+/* Loops: vídeo em destaque, ações laterais legíveis e menu no fim da coluna. */
+#feed .zyra-feed-loop{position:relative!important;min-height:min(82dvh,820px)!important;height:min(82dvh,820px)!important;margin:10px 0 18px!important;border:0!important;border-radius:17px!important;background:#050307!important;overflow:hidden!important}
+#feed .zyra-feed-loop .zyra-feed-loop-video{position:absolute!important;inset:0!important;width:100%!important;height:100%!important;max-height:none!important;aspect-ratio:auto!important;object-fit:cover!important;background:#050307!important}
+#feed .zyra-feed-loop .posthead{position:absolute!important;top:10px!important;left:10px!important;right:72px!important;z-index:6!important;background:linear-gradient(#0009,transparent)!important}
+#feed .zyra-feed-loop .zyra-feed-loop-label{display:none!important}
+#feed .zyra-feed-loop .posttext{position:absolute!important;left:12px!important;right:82px!important;bottom:105px!important;z-index:6!important;margin:0!important;padding:0!important;color:#fff!important;text-shadow:0 1px 5px #000!important;font-weight:650!important}
+#feed .zyra-feed-loop .zyra-feed-loop-tags{position:absolute!important;left:12px!important;right:82px!important;bottom:57px!important;z-index:6!important;padding:0!important;color:#f1c8ff!important;text-shadow:0 1px 5px #000!important}
+#feed .zyra-feed-loop .postactions{display:none!important}
+#feed .zyra-feed-loop .zyra-loop-v590-rail{position:absolute!important;right:7px!important;top:50%!important;transform:translateY(-35%)!important;width:58px!important;display:flex!important;flex-direction:column!important;align-items:center!important;gap:10px!important;z-index:12!important}
+#feed .zyra-feed-loop .zyra-loop-v590-rail button{width:55px!important;min-height:49px!important;padding:3px 1px!important;display:flex!important;flex-direction:column!important;align-items:center!important;justify-content:center!important;gap:3px!important;border:0!important;background:transparent!important;color:#fff!important;font-size:11px!important;font-weight:750!important;text-shadow:0 1px 5px #000!important}
+#feed .zyra-feed-loop .zyra-loop-v590-rail .zyra-action-icon{display:grid!important;place-items:center!important;width:34px!important;height:34px!important;font-size:29px!important;line-height:1!important}
+#feed .zyra-feed-loop .zyra-loop-v590-rail .zyra-more{width:43px!important;height:43px!important;min-height:43px!important;border-radius:50%!important;background:linear-gradient(135deg,#8b20ff,#ed35c7)!important;font-size:25px!important}
+#feed .zyra-feed-loop .zyra-loop-v590-menu{position:absolute!important;right:53px!important;bottom:0!important;width:190px!important;padding:7px!important;background:#190f24f5!important;border:1px solid #8b20ff!important;border-radius:15px!important;box-shadow:0 10px 35px #000c!important;z-index:20!important}
+#feed .zyra-feed-loop .zyra-loop-v590-menu button{display:block!important;width:100%!important;padding:11px!important;text-align:left!important;color:#fff!important;background:transparent!important;border:0!important}
+#feed .zyra-feed-loop .zyra-loop-v590-menu .danger{color:#ff9bb5!important}
+#feed .zyra-feed-loop .zyra-loop-v590-author{position:absolute!important;left:12px!important;bottom:15px!important;right:84px!important;z-index:7!important;display:flex!important;align-items:center!important;gap:8px!important;color:#fff!important;text-shadow:0 1px 5px #000!important;font-weight:750!important}
+#feed .zyra-feed-loop .zyra-loop-v590-author .avatar{width:36px!important;height:36px!important;flex:0 0 36px!important}
+#profilePosts .post,#publicPosts .post{height:auto!important;min-height:0!important;position:relative!important}
+#profilePosts .zyra-feed-loop,#publicPosts .zyra-feed-loop{height:auto!important;min-height:0!important;aspect-ratio:9/16!important}
+#profilePosts .zyra-feed-loop .zyra-feed-loop-video,#publicPosts .zyra-feed-loop .zyra-feed-loop-video{position:absolute!important;inset:0!important;width:100%!important;height:100%!important;object-fit:cover!important}
+@media(max-width:480px){#feed .zyra-feed-loop{height:calc(82dvh - 4px)!important;min-height:calc(82dvh - 4px)!important}}
+</style>
+<script id="zyra-v590-feed-profile-js">
+(function(){
+ const $=(s,r=document)=>r.querySelector(s);
+ const $$=(s,r=document)=>Array.from(r.querySelectorAll(s));
+ function repairNormal(card){
+  if(card.dataset.v590Normal==='1')return;card.dataset.v590Normal='1';
+  const rail=$('.zyra-side-rail',card);if(!rail)return;
+  const head=$('.posthead',card),author=$('.zyra-post-author-bottom',card);
+  const link=author?.querySelector('.post-user-link');
+  if(link&&head){const copy=link.cloneNode(true);copy.style.display='flex';head.insertBefore(copy,head.querySelector('.meta')||null);author.remove();}
+  const menu=$('.post-menu',rail),trigger=$('.post-menu-trigger',rail);
+  const buttons=$$('button',rail).filter(b=>b!==trigger&&!b.classList.contains('post-menu-trigger'));
+  const actions=document.createElement('div');actions.className='postactions zyra-v590-normal-actions';
+  buttons.forEach(b=>actions.appendChild(b));
+  if(trigger&&head)head.appendChild(trigger);
+  if(menu&&head)head.appendChild(menu);
+  rail.replaceWith(actions);
+ }
+ function repairLoop(card){
+  if(card.dataset.v590Loop==='1')return;card.dataset.v590Loop='1';
+  const id=Number(card.dataset.loopId||0),kind=card.dataset.loopKind||'user';
+  const oldBars=$$('.postactions',card);const ownerBar=oldBars[1];
+  const ownerButtons=ownerBar?$$('button',ownerBar):[];
+  const edit=ownerButtons.find(b=>(b.getAttribute('onclick')||'').includes('editZYRALoop'));
+  const del=ownerButtons.find(b=>(b.getAttribute('onclick')||'').includes('deleteZYRALoop'));
+  const rail=document.createElement('div');rail.className='zyra-loop-v590-rail';
+  const make=(icon,label,handler)=>{const b=document.createElement('button');b.type='button';b.innerHTML='<span class="zyra-action-icon">'+icon+'</span><span>'+label+'</span>';b.setAttribute('onclick',handler);rail.appendChild(b);return b;};
+  const source=oldBars[0]?$$('button',oldBars[0]):[];
+  const react=source.find(b=>(b.getAttribute('onclick')||'').includes('openZYRAFeedLoopReaction'));
+  const comment=source.find(b=>(b.getAttribute('onclick')||'').includes('openZYRALoopComments'));
+  const share=source.find(b=>(b.getAttribute('onclick')||'').includes('shareZYRALoop'));
+  make('♡','Reagir',react?.getAttribute('onclick')||`openZYRAFeedLoopReaction586(${id},'${kind}',this)`);
+  make('💬','Comentar',comment?.getAttribute('onclick')||`openZYRALoopComments584(${id},'${kind}')`);
+  make('▣','Guardar',`saveZYRALoop530(${id},'${kind}',this)`);
+  make('↗','Partilhar',share?.getAttribute('onclick')||`shareZYRALoop530(${id},'${kind}')`);
+  const more=document.createElement('button');more.type='button';more.className='zyra-more';more.textContent='⋯';more.setAttribute('aria-label','Mais opções');rail.appendChild(more);
+  const menu=document.createElement('div');menu.className='zyra-loop-v590-menu';menu.hidden=true;
+  if(edit&&del){const e=document.createElement('button');e.textContent='✎ Editar Loop';e.setAttribute('onclick',edit.getAttribute('onclick'));const d=document.createElement('button');d.className='danger';d.textContent='⌫ Apagar Loop';d.setAttribute('onclick',del.getAttribute('onclick'));menu.append(e,d);}
+  else {const r=document.createElement('button');r.textContent='⚑ Denunciar Loop';r.setAttribute('onclick',`reportSocialPost?.(${id})`);menu.append(r);}
+  rail.append(menu);more.addEventListener('click',()=>{menu.hidden=!menu.hidden;});
+  oldBars.forEach(x=>x.remove());
+  const head=$('.posthead',card);head?.querySelector('.dots')?.remove();
+  const name=$('.posthead .meta b',card)?.textContent||'ZYRA';
+  const avatar=$('.posthead .avatar',card)?.cloneNode(true);
+  const author=document.createElement('div');author.className='zyra-loop-v590-author';if(avatar)author.append(avatar);const label=document.createElement('span');label.textContent=name;author.append(label);
+  card.append(author,rail);
+ }
+ function run(){
+  $$('.zyra-feed-tabs').forEach(x=>x.remove());
+  $$('#feed .zyra-reference-post:not(.zyra-feed-loop)').forEach(repairNormal);
+  $$('#feed .zyra-feed-loop').forEach(repairLoop);
+ }
+ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',run);else run();
+ const root=$('#feed')||document.body;new MutationObserver(()=>run()).observe(root,{childList:true,subtree:true});
+})();
+</script>
+"""
+HTML = HTML.replace('</body></html>', _ZYRA_V590_UI + '</body></html>', 1)
+HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.90</title>', HTML, count=1, flags=re.I)
+
 if __name__ == "__main__":
     init_db()
     print("\\nZYRA V5.23.87 iniciada!")
@@ -9414,3 +9516,4 @@ if __name__ == "__main__":
         ThreadingHTTPServer((HOST, PORT), ZYRAHandler).serve_forever()
     except KeyboardInterrupt:
         print("\\nServidor ZYRA encerrado.")
+
