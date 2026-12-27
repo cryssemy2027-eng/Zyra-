@@ -4482,8 +4482,8 @@ def _zyra_v530_get(self):
                   0 AS page_id,'' AS page_name,
                   EXISTS(SELECT 1 FROM social_loop_seen v WHERE v.user_id=? AND v.loop_id=l.id) seen
                   FROM social_loops l JOIN auth_users u ON u.id=l.user_id
-                  WHERE l.user_id=? OR (l.user_id IN (SELECT target_user_id FROM social_follows WHERE follower_id=?) AND (l.audience='public' OR (l.audience='friends' AND EXISTS(SELECT 1 FROM friendships f WHERE (f.user_low=? AND f.user_high=l.user_id) OR (f.user_high=? AND f.user_low=l.user_id)))))
-                  ORDER BY l.created_at DESC LIMIT 40""",(user['id'],user['id'],user['id'],user['id'],user['id'])).fetchall()
+                  WHERE l.user_id=? OR l.audience='public' OR (l.audience='friends' AND EXISTS(SELECT 1 FROM friendships f WHERE (f.user_low=? AND f.user_high=l.user_id) OR (f.user_high=? AND f.user_low=l.user_id)))
+                  ORDER BY l.created_at DESC LIMIT 40""",(user['id'],user['id'],user['id'],user['id'])).fetchall()
                 result=[]
                 for row in rows:
                     item=dict(row)
@@ -4497,8 +4497,8 @@ def _zyra_v530_get(self):
                 page_rows=db.execute("""SELECT l.id,l.page_id,l.caption,l.video_data,l.mime_type,l.created_at,l.title,l.tags,l.cover_data,p.name,
                   p.avatar, p.owner_id, EXISTS(SELECT 1 FROM zyra_page_loop_seen v WHERE v.user_id=? AND v.loop_id=l.id) seen
                   FROM zyra_page_loops l JOIN zyra_pages p ON p.id=l.page_id
-                  WHERE l.page_id IN (SELECT page_id FROM zyra_page_follows WHERE user_id=?) OR p.owner_id=?
-                  ORDER BY l.created_at DESC LIMIT 40""",(user['id'],user['id'],user['id'])).fetchall()
+                  
+                  ORDER BY l.created_at DESC LIMIT 40""",(user['id'],)).fetchall()
                 for row in page_rows:
                     item=dict(row); item['following']=bool(db.execute('SELECT 1 FROM zyra_page_follows WHERE user_id=? AND page_id=?',(user['id'],item['page_id'])).fetchone()); item['is_owner']=int(item['owner_id'])==int(user['id']); item['user_id']=None; item['page_name']=item.pop('name'); item['name']=item['page_name']; item['new_loop']=not bool(item['seen']); item['time']=time.strftime('%d/%m/%Y %H:%M',time.localtime(item['created_at'])); result.append(item)
                 result.sort(key=lambda x:x['created_at'],reverse=True)
@@ -9034,7 +9034,7 @@ def _zyra_v586_post(self):
             reaction = str(data.get('reaction','❤️'))
         except Exception as e:
             self.send_json(400, {'error':str(e)}); return
-        allowed = {'❤️','😂','🔥','👏','😍','😮','🥹','💜'}
+        allowed = {'❤️','😂','🔥','👏','😍','😮','🥹','💜','👍','😆','😟','😢'}
         if reaction not in allowed:
             self.send_json(400, {'error':'Reação não disponível.'}); return
         return _ZYRA_V586_PREV_POST(self)
@@ -9960,6 +9960,77 @@ body.zyra-loops-reference #dbStatus{display:none!important}
 </script>
 """
 HTML = HTML.replace('</body></html>', _ZYRA_V594_UI + '</body></html>', 1)
+
+_ZYRA_V595_UI = r"""
+<style id="zyra-v595">
+html body #loops .zyra-loop-v591-rail .zyra-v591-icon{width:42px!important;height:38px!important}
+html body #loops .zyra-loop-v591-rail>button{filter:drop-shadow(0 2px 3px #0009)}
+html body #loops .zyra-loop-v591-rail [data-z="comment"] .zyra-v591-icon{background:radial-gradient(circle at 33% 47%,#26202b 2.6px,#0000 3.2px),radial-gradient(circle at 50% 47%,#26202b 2.6px,#0000 3.2px),radial-gradient(circle at 67% 47%,#26202b 2.6px,#0000 3.2px),#fff!important}
+html body #loops .zyra-loop-v591-menu{width:200px!important;max-height:50vh;overflow-y:auto;padding:6px!important;border-radius:16px!important;right:62px!important}
+html body #loops .zyra-loop-v591-menu:not([hidden]){display:block!important}
+html body #loops .zyra-loop-v591-menu button{display:block!important;width:100%!important;height:auto!important;min-height:0!important;padding:9px 10px!important;margin:0!important;text-align:left!important;font-size:13px!important;white-space:nowrap;border-radius:10px!important}
+.z95{margin:0 0 8px;border-bottom:1px solid #8884;padding-bottom:4px}
+.z95 header{display:flex;gap:10px;align-items:center;padding:10px 12px;position:static}
+.z95 i{width:42px;height:42px;border-radius:50%;background:linear-gradient(135deg,#8b10ff,#e016dc);color:#fff;display:grid;place-items:center;font-style:normal;font-weight:700}
+.z95 p{margin:0;padding:0 12px 8px}
+.z95 video{display:block;width:100%;aspect-ratio:4/5;object-fit:cover;background:#000}
+.z95 .n{padding:8px 12px;font-size:13px}
+.z95 .a{display:flex;justify-content:space-around;position:relative}
+.z95 .a button,.z95 .r button{background:none;border:0;color:inherit;padding:10px;font-size:14px}
+.z95 .r{position:absolute;bottom:42px;left:8px;background:#1b1024;border-radius:30px;box-shadow:0 4px 18px #0008;display:flex;z-index:3}
+.z95 .r[hidden]{display:none}
+.z95 .r button{font-size:26px;padding:6px}
+</style>
+<script id="zyra-v595-js">
+(function(){
+ const copy=id=>{const u=location.origin+'/#loop-'+id;(navigator.clipboard?navigator.clipboard.writeText(u):Promise.reject()).then(()=>window.toast?.('Link copiado.')).catch(()=>window.toast?.(u))};
+ const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
+ const btn=(box,text,fn)=>{const b=el('button','',text);b.type='button';b.onclick=fn;box.append(b);return b};
+ const loops=document.getElementById('zyraLoopsFeed');
+ function menus(){loops?.querySelectorAll('.zyra-loop-video-card').forEach(card=>{
+  const m=card.querySelector('.zyra-loop-v591-menu'),v=card.querySelector('video');if(!m||m.dataset.v95)return;m.dataset.v95='1';
+  const own=!!m.querySelector('.danger'),id=card.dataset.loopId;
+  btn(m,'🔗 Copiar link',()=>{copy(id);m.hidden=true});
+  btn(m,'🔊 Ligar/desligar som',()=>{v.muted=!v.muted;m.hidden=true});
+  btn(m,'⏩ Velocidade 1x/2x',()=>{v.playbackRate=v.playbackRate===1?2:1;m.hidden=true});
+  btn(m,'⛶ Ecrã inteiro',()=>{(v.requestFullscreen||v.webkitEnterFullscreen)?.call(v);m.hidden=true});
+  if(own)btn(m,'⬇ Baixar vídeo',()=>{const a=el('a');a.href=v.src;a.download='zyra-loop-'+id+'.mp4';a.click();m.hidden=true});
+  else btn(m,'🚫 Não me interessa',()=>card.remove());
+ })}
+ if(loops)new MutationObserver(menus).observe(loops,{childList:true,subtree:true});
+ function post(x){
+  const id=Number(x.id),kind=x.page_id?'page':'user',a=el('article','z95'),name=x.page_name||x.name||'ZYRA';
+  const h=el('header'),who=el('div');who.append(el('b','',name),el('div','',(x.time||x.created_at||'')+' · Loop'));h.append(el('i','',name[0]),who);
+  const v=el('video');v.controls=true;v.playsInline=true;v.preload='metadata';v.src=x.video_data||'';
+  const n=el('div','n'),bar=el('div','a'),pick=el('div','r');pick.hidden=true;
+  let mine=x.my_reaction||'',count=Number(x.reaction_count||0),like,timer,held=false,busy=false;
+  const paint=()=>{n.textContent=(mine||'👍❤️😆')+' '+count+'   ·   💬 '+Number(x.comment_count||0);like.textContent=(mine||'👍')+' Curtir';like.style.color=mine?'#c44dff':''};
+  const react=async r=>{pick.hidden=true;if(busy)return;busy=true;try{const o=await socialRequest('/api/social/loops/react','POST',{loop_id:id,kind,reaction:r});mine=o.active?r:'';count=Number(o.count||0);paint()}catch(e){window.toast?.(e.message)}busy=false};
+  like=btn(bar,'',()=>{if(!held)react(mine||'👍');held=false});
+  like.onpointerdown=()=>{held=false;timer=setTimeout(()=>{held=true;pick.hidden=false},400)};
+  like.onpointerup=like.onpointerleave=like.onpointercancel=()=>clearTimeout(timer);
+  like.oncontextmenu=e=>e.preventDefault();
+  ['👍','❤️','😆','😮','😟','😢','🔥'].forEach(r=>btn(pick,r,()=>react(r)));
+  btn(bar,'💬 Comentar',()=>window.openZYRALoopComments584?.(id,kind));
+  btn(bar,'↪ Partilhar',()=>window.shareZYRALoop530?.(id,kind));
+  btn(bar,'⋯',()=>copy(id)).title='Copiar link';
+  bar.append(pick);paint();a.append(h);if(x.caption)a.append(el('p','',x.caption));a.append(v,n,bar);return a;
+ }
+ const feed=document.getElementById('feed');if(!feed)return;
+ let list=null,at=0,loading=false;
+ async function mix(){
+  if(loading||feed.querySelector('.z95'))return;
+  if(!list||Date.now()-at>60000){loading=true;try{list=(await socialRequest('/api/social/loops/feed')).loops||[];at=Date.now()}catch(e){list=null}loading=false}
+  if(!list?.length||feed.querySelector('.z95'))return;
+  const posts=[...feed.children].filter(c=>!c.classList.contains('empty'));
+  if(!posts.length)feed.querySelector('.empty')?.remove();
+  list.slice(0,10).forEach((x,i)=>feed.insertBefore(post(x),posts[i*2]||null));
+ }
+ new MutationObserver(mix).observe(feed,{childList:true});mix();
+})();
+</script>
+"""
+HTML = HTML.replace('</body></html>', _ZYRA_V595_UI + '</body></html>', 1)
 
 if __name__ == "__main__":
     init_db()
