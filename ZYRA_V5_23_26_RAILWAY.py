@@ -10197,6 +10197,7 @@ _Z97_UI = r"""
   if(!active)act(top,'back','Voltar',()=>s.remove());
   top.append(el('b','',active?'A usar como Página':'Página'));
   if(p.mine){act(top,'edit','Editar',()=>form(id));act(top,'swap',active?'Meu perfil':'Usar Página',()=>{if(active){mem('z101','0');home();say('Voltaste ao teu perfil.')}else{mem('z101',String(id));return view(id)}})}
+  dress(active?p:null,s);
   const color=p.color||'#8b10ff',cv=el('div','cv'),av=el('div','av',p.avatar?'':p.name[0]);
   if(p.cover)cv.style.backgroundImage='url("'+p.cover+'")';if(p.avatar)av.style.backgroundImage='url("'+p.avatar+'")';av.style.backgroundColor=color;
   const head=el('div',p.layout==='left'?'':'c');head.append(el('h2','',p.name),el('div','',p.category+' · '+p.followers+' seguidores'));
@@ -10213,6 +10214,37 @@ _Z97_UI = r"""
   if(p.mine)socialRequest('/api/social/pages/inbox?page_id='+id).then(d=>{if(d.unread_msgs)all.sms.dataset.n=d.unread_msgs;if(d.unread_notes)all.notes.dataset.n=d.unread_notes}).catch(()=>{});
   await open(tab||'feed');
  }
+ // a versão antiga das Páginas passa a abrir só a nova
+ const idOf=x=>Number(x&&typeof x==='object'?(x.id||x.page_id):x)||0;
+ const show=x=>{const id=idOf(x);if(id)return view(id).catch(e=>say(e.message))};
+ const use=x=>{const id=idOf(x);try{localStorage.removeItem('zyra_active_page_id')}catch(e){}mem('z101',String(id));if(!id){home();return Promise.resolve(true)}return view(id).then(()=>true)};
+ const takeOver=()=>{['openZYRAPage530','openZYRAPageAdvanced52352','openZYRAPageStudio52352','openZYRAPageSettings52352','editZYRAPage52352','openZYRAPageMenuOwner52353','openSelectedPage'].forEach(n=>window[n]=show);
+  window.openZYRAPageCreateForm=()=>wizard();window.zyraSetPageIdentity=use};
+ takeOver();setTimeout(takeOver,1200);
+ try{localStorage.removeItem('zyra_active_page_id')}catch(e){}
+ window.addEventListener('click',e=>{const o=e.target.closest?.('[data-identity-id]');if(!o)return;e.stopImmediatePropagation();e.preventDefault();
+  let n=o;while(n.parentElement&&n.parentElement!==document.body)n=n.parentElement;if(n.id!=='zyraApp')n.remove();use(Number(o.dataset.identityId)||0).catch(x=>say(x.message))},true);
+ // como Página: a barra e os ícones continuam e passam a agir pela Página
+ const saved=new Map();
+ const profileBtn=()=>[...document.querySelectorAll('nav.bottom button')].find(b=>b.dataset.z7||/Perfil/.test(b.textContent));
+ function dress(p,s){
+  saved.forEach((html,b)=>b.innerHTML=html);saved.clear();if(!p)return;
+  const top=document.querySelector('#zyraApp .top')||document.querySelector('.top');
+  s.classList.add('z7');s.style.top=(top?Math.max(0,top.getBoundingClientRect().bottom):0)+'px';
+  const b=profileBtn();if(b){saved.set(b,b.innerHTML);b.dataset.z7='1';const f=el('i','z7f',p.avatar?'':p.name[0]);if(p.avatar)f.style.backgroundImage='url("'+p.avatar+'")';b.replaceChildren(f,el('span','z7n',p.name.split(' ')[0]))}
+ }
+ window.addEventListener('click',e=>{
+  const id=Number(mem('z101')),b=e.target.closest?.('nav.bottom button,.top button,.top [onclick]');if(!id||!b)return;
+  const key=(b.getAttribute('onclick')||'')+' '+b.textContent+' '+(b.getAttribute('aria-label')||'')+' '+(b.title||'');
+  const stop=()=>{e.stopImmediatePropagation();e.preventDefault()},open=t=>{stop();view(id,t).catch(x=>say(x.message))};
+  if(b===profileBtn()||/friends|Amigos/i.test(key))open('about');
+  else if(/alerts|notif/i.test(key))open('notes');
+  else if(/chat|messages|SMS|Conversas/i.test(key))open('sms');
+  else if(/loops/i.test(key)){stop();say('Os Loops como Página ainda não estão prontos.')}
+  else if(b.matches('.createNav')||/Criar|^\s*[+＋]/.test(key))view(id,'feed').then(()=>document.querySelector('#z97 textarea')?.focus()),stop();
+  else if(b.querySelector('.zyraMini')||b.matches('.zyraMini')||/Início|'home'|'feed'/.test(key))open('feed');
+  else document.getElementById('z97')?.remove();
+ },true);
  setTimeout(()=>{const n=Number(mem('z101'));if(n)view(n).catch(()=>{})},1500);
  async function reviews(s,id){
   const box=el('div');s.append(box);
@@ -10562,6 +10594,9 @@ _Z103_UI = r"""
 })();
 </script>
 <style id="zyra-v605">
+#z97.z7{z-index:10;padding-bottom:130px}
+html body nav.bottom .z7n{font-size:11px!important;line-height:14px!important}
+.z7f{display:block;width:26px;height:26px;margin:0 auto;border-radius:50%;background:#8b10ff center/cover;font:700 13px/26px sans-serif;font-style:normal;text-align:center}
 .z5i svg{display:block;width:24px;height:24px;fill:none;stroke:#f6e8ff;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;filter:drop-shadow(0 0 3px #c04dff) drop-shadow(0 0 7px #9b00ff)}
 #z97 .z5top{display:flex;gap:6px;align-items:center;margin-bottom:10px}
 #z97 .z5top b{flex:1}
