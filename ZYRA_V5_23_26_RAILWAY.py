@@ -9911,13 +9911,18 @@ body.zyra-loops-reference #loops #zyraLoopsFeed,body.zyra-loops-reference #loops
 #loops .zyra-loop-v591-rail button{background:transparent!important;box-shadow:none!important;border:0!important}
 #loops .zyra-v593-follow-plus{background:#9b00ff!important;border-radius:50%!important}
 #loops .zyra-loop-v591-more{background:#9b00ff!important}
-#loops .zyra-v591-icon{display:block;width:48px;height:42px;margin:auto;font-size:0!important;background:#fff;-webkit-mask:var(--i) center/contain no-repeat;mask:var(--i) center/contain no-repeat}
-#loops [data-z="like"]{--i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill-rule='evenodd' d='M12 21C5 15.500 2 12 2 8.500A5.500 5.500 0 0 1 12 5.300 5.500 5.500 0 0 1 22 8.500c0 3.500-3 7-10 12.500z'/%3E%3C/svg%3E")}
-#loops [data-z="like"].is-liked .zyra-v591-icon{background:#ff1f78}
-#loops [data-z="comment"]{--i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill-rule='evenodd' d='M12 3C6 3 2 6.700 2 11.500c0 2.300 1 4.300 2.700 5.800L3.500 21.500l5-1.700c1.100.3 2.300.5 3.500.5 6 0 10-3.900 10-8.800S18 3 12 3zM5.800 11.500a1.500 1.500 0 1 0 3 0a1.500 1.500 0 1 0-3 0zm4.700 0a1.500 1.500 0 1 0 3 0a1.500 1.500 0 1 0-3 0zm4.700 0a1.500 1.500 0 1 0 3 0a1.500 1.500 0 1 0-3 0z'/%3E%3C/svg%3E")}
-#loops [data-z="save"]{--i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill-rule='evenodd' d='M5 2h14v20l-7-5-7 5z'/%3E%3C/svg%3E")}
-#loops [data-z="save"].saved .zyra-v591-icon{background:#9b00ff}
-#loops [data-z="share"]{--i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill-rule='evenodd' d='M14 4l8 8-8 8v-5c-6 0-9 2-12 5 1-7 5-11 12-11z'/%3E%3C/svg%3E")}
+html body #loops .zyra-loop-v591-rail .zyra-v591-icon{display:block;width:48px;height:42px;margin:auto!important;font-size:0!important;background:#fff!important;filter:none!important;animation:none!important;-webkit-mask:var(--i) center/contain no-repeat;mask:var(--i) center/contain no-repeat}
+html body #loops .zyra-loop-v591-rail [data-z="like"]{--i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill-rule='evenodd' d='M12 21C5 15.500 2 12 2 8.500A5.500 5.500 0 0 1 12 5.300 5.500 5.500 0 0 1 22 8.500c0 3.500-3 7-10 12.500z'/%3E%3C/svg%3E")}
+html body #loops .zyra-loop-v591-rail [data-z="like"].is-liked .zyra-v591-icon{background:#ff1f78!important}
+html body #loops .zyra-loop-v591-rail [data-z="comment"]{--i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill-rule='evenodd' d='M12 3C6 3 2 6.700 2 11.500c0 2.300 1 4.300 2.700 5.800L3.500 21.500l5-1.700c1.100.3 2.300.5 3.500.5 6 0 10-3.900 10-8.800S18 3 12 3zM5.800 11.500a1.500 1.500 0 1 0 3 0a1.500 1.500 0 1 0-3 0zm4.700 0a1.500 1.500 0 1 0 3 0a1.500 1.500 0 1 0-3 0zm4.700 0a1.500 1.500 0 1 0 3 0a1.500 1.500 0 1 0-3 0z'/%3E%3C/svg%3E")}
+html body #loops .zyra-loop-v591-rail [data-z="save"]{--i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill-rule='evenodd' d='M5 2h14v20l-7-5-7 5z'/%3E%3C/svg%3E")}
+html body #loops .zyra-loop-v591-rail [data-z="save"].saved .zyra-v591-icon{background:#9b00ff!important}
+html body #loops .zyra-loop-v591-rail [data-z="share"]{--i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill-rule='evenodd' d='M14 4l8 8-8 8v-5c-6 0-9 2-12 5 1-7 5-11 12-11z'/%3E%3C/svg%3E")}
+html body.zyra-loops-reference nav.bottom{display:flex!important;z-index:100!important}
+html body #loops .zyra-loop-v591-rail button.zyra-loop-v591-more{background:#9b00ff!important;border-radius:50%!important;margin:auto!important}
+body.zyra-loops-reference #dbStatus{display:none!important}
+#loops .zyra-loop-video-overlay{background:none!important}
+#loops .zyra-loop-empty{margin-top:76px!important}
 </style>
 <script id="zyra-v594-js">
 (function(){
