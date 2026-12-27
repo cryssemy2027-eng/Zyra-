@@ -10032,6 +10032,82 @@ html body #loops .zyra-loop-v591-menu button{display:block!important;width:100%!
 """
 HTML = HTML.replace('</body></html>', _ZYRA_V595_UI + '</body></html>', 1)
 
+_ZYRA_V596_PREV_GET = ZYRAHandler.do_GET
+def _zyra_v596_get(self):
+    if self.path.split('?')[0] != '/api/social/avatars':
+        return _ZYRA_V596_PREV_GET(self)
+    if not self.current_user():
+        self.send_json(401, {'error': 'Inicia sessão para continuar.'}); return
+    found = {}
+    with connect_db() as db:
+        for row in db.execute('SELECT u.name, s.state_json FROM auth_users u LEFT JOIN user_states s ON s.user_id=u.id').fetchall():
+            try: photo = json.loads(row['state_json'] or '{}').get('avatar', '')
+            except Exception: photo = ''
+            # nomes repetidos ficam sem foto, para não mostrar a foto de outra pessoa
+            found[row['name']] = '' if row['name'] in found else photo
+    self.send_json(200, {'avatars': {k: v for k, v in found.items() if v}})
+ZYRAHandler.do_GET = _zyra_v596_get
+
+_ZYRA_V596_UI = r"""
+<style id="zyra-v596">
+html body #loops .zyra-loop-v591-rail button.zyra-loop-v591-more,html body #loops .zyra-loop-v591-menu{display:none!important}
+html body #loops .zyra-loop-author .zyra-loop-follow{display:inline-block!important;width:auto!important;min-height:0!important;margin-left:4px;padding:5px 14px!important;border:0!important;border-radius:20px!important;background:linear-gradient(135deg,#8b10ff,#e016dc)!important;color:#fff!important;font-size:12px!important;font-weight:700;pointer-events:auto}
+#z96{position:fixed;inset:0;z-index:5000;background:#0007;display:flex;align-items:flex-end}
+#z96>div{width:100%;background:#1f1f23;color:#fff;border-radius:18px 18px 0 0;padding:8px 0 calc(10px + env(safe-area-inset-bottom))}
+#z96 section{display:flex;overflow-x:auto;padding:8px}
+#z96 button{flex:0 0 74px;background:none;border:0;color:#fff;font-size:11px;padding:0 2px}
+#z96 button i{display:grid;place-items:center;width:48px;height:48px;margin:0 auto 6px;border-radius:50%;background:#3a3a3f;font-size:21px;font-style:normal}
+#z96 button:disabled{opacity:.4}
+</style>
+<script id="zyra-v596-js">
+(function(){
+ const el=(t,x)=>{const e=document.createElement(t);if(x!=null)e.textContent=x;return e};
+ const say=t=>window.toast?.(t);
+ function sheet(id,kind,card){
+  document.getElementById('z96')?.remove();
+  const box=el('div'),panel=el('div'),apps=el('section'),acts=el('section');box.id='z96';panel.append(apps,acts);box.append(panel);
+  box.onclick=e=>{if(e.target===box)box.remove()};
+  const add=(row,icon,label,fn)=>{const b=el('button');b.type='button';b.append(el('i',icon),label);b.disabled=!fn;b.onclick=()=>{box.remove();fn()};row.append(b)};
+  const url=location.origin+'/#loop-'+id,q=encodeURIComponent(url),video=card?.querySelector('video');
+  if(navigator.share)add(apps,'📲','Apps do telemóvel',()=>navigator.share({title:'ZYRA Loops',url}).catch(()=>{}));
+  add(apps,'🟢','WhatsApp',()=>open('https://wa.me/?text='+q,'_blank'));
+  add(apps,'✈️','Telegram',()=>open('https://t.me/share/url?url='+q,'_blank'));
+  add(apps,'📘','Facebook',()=>open('https://www.facebook.com/sharer/sharer.php?u='+q,'_blank'));
+  add(apps,'🔗','Copiar link',()=>navigator.clipboard?.writeText(url).then(()=>say('Link copiado.')).catch(()=>say(url)));
+  const menu=[...(card?.querySelectorAll('.zyra-loop-v591-menu button')||[])].filter(b=>!/Copiar|Baixar|interessa/.test(b.textContent));
+  menu.filter(b=>/Denunciar/.test(b.textContent)).forEach(b=>add(acts,'🚩','Denunciar',()=>b.click()));
+  if(card?.closest('#zyraLoopsFeed'))add(acts,'💔','Não tenho interesse',()=>card.remove());
+  if(video)add(acts,'⬇️','Salvar vídeo',()=>{const a=el('a');a.href=video.src;a.download='zyra-loop-'+id+'.mp4';a.click()});
+  add(acts,'➕','Adicionar ao Story',()=>socialRequest('/api/social/stories/create','POST',{text:'Vê este Loop: '+url,media:'',media_type:'text'}).then(()=>say('Adicionado ao Story.')).catch(e=>say(e.message)));
+  add(acts,'❓','Porquê este Loop?',()=>say('Aparece porque é teu, público ou de um amigo ou Página.'));
+  add(acts,'👥','Dueto (em breve)',null);
+  menu.filter(b=>!/Denunciar/.test(b.textContent)).forEach(b=>{const t=b.textContent.trim(),k=t.indexOf(' ');add(acts,t.slice(0,k),t.slice(k+1),()=>b.click())});
+  document.body.append(box);
+ }
+ window.shareZYRALoop530=(id,kind)=>sheet(id,kind,document.querySelector('.zyra-loop-video-card[data-loop-id="'+id+'"][data-loop-kind="'+kind+'"]'));
+ window.addEventListener('click',e=>{
+  const b=e.target.closest?.('#loops [data-z="share"]');if(!b)return;
+  e.stopImmediatePropagation();e.preventDefault();
+  const c=b.closest('.zyra-loop-video-card');sheet(c.dataset.loopId,c.dataset.loopKind,c);
+ },true);
+ let photos=null,at=0,wait;
+ async function paint(){
+  if(!photos||Date.now()-at>30000){try{photos=(await socialRequest('/api/social/avatars')).avatars;at=Date.now()}catch(e){return}}
+  document.querySelectorAll('.avatar,.z95 header i').forEach(a=>{
+   let name='';for(let n=a,k=0;n&&k<3&&!name;k++,n=n.parentElement)name=n.parentElement?.querySelector('b,strong')?.textContent.trim()||'';
+   const src=photos[name],letter=a.textContent.trim();
+   if(src&&letter.length===1&&letter.toUpperCase()===name[0].toUpperCase()){a.textContent='';a.style.background='center/cover url("'+src.replace(/"/g,'%22')+'")'}
+  });
+ }
+ function rail(){document.querySelectorAll('#loops .zyra-loop-v591-rail>:not(.zyra-loop-v591-menu)').forEach(n=>{if(!n.querySelector('.zyra-v591-icon')&&n.style.display!=='none')n.style.setProperty('display','none','important')})}
+ new MutationObserver(()=>{rail();clearTimeout(wait);wait=setTimeout(paint,250)}).observe(document.body,{childList:true,subtree:true});rail();paint();
+ const m=location.hash.match(/^#loop-(\d+)$/);
+ if(m){let tries=0;const t=setInterval(()=>{const c=document.querySelector('#zyraLoopsFeed [data-loop-id="'+m[1]+'"]');if(c){c.scrollIntoView();clearInterval(t)}else{window.go?.('loops')}if(++tries>5)clearInterval(t)},1500)}
+})();
+</script>
+"""
+HTML = HTML.replace('</body></html>', _ZYRA_V596_UI + '</body></html>', 1)
+
 if __name__ == "__main__":
     init_db()
     print("\\nZYRA V5.23.93 iniciada!")
