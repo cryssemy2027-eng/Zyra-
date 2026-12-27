@@ -10210,11 +10210,12 @@ _Z97_UI = r"""
   const steps=[['name','Passo 1 · Nome da Página'],['category','Passo 2 · Categoria'],['description','Passo 3 · Descrição'],['phone','Passo 4 · Telefone público (opcional)'],['email','Passo 5 · Email público (opcional)'],['site','Passo 6 · Site (opcional)'],['location','Passo 7 · Localização (opcional)'],['hours','Passo 8 · Horário (opcional)'],['avatar','Passo 9 · Foto da Página'],['cover','Passo 10 · Foto de capa']];
   const show=()=>{const s=screen(),[k,title]=steps[step],file=k==='avatar'||k==='cover';s.append(el('h2','',title));
    const n=el(k==='description'?'textarea':'input');if(file){n.type='file';n.accept='image/*'}else n.value=d[k]||'';s.append(n);
+   if(file){const im=el('img');im.style.cssText='max-width:100%;border-radius:12px';if(d[k])im.src=d[k];s.append(el('p','','Opcional: podes concluir sem foto.'),im);n.onchange=async()=>{if(n.files[0])im.src=await shrink(n.files[0])}}
    if(k==='category'){n.placeholder='Pesquisa ou escreve a tua categoria';const box=el('div');s.append(box);
     const list=()=>box.replaceChildren(...cats.filter(c=>c.toLowerCase().includes(n.value.toLowerCase())).map(c=>{const b=el('button','z97b',c);b.type='button';b.onclick=()=>{n.value=c;d.category=c;step++;show()};return b}));
     n.oninput=list;list()}
    const bar=el('div');s.append(bar);if(step)btn(bar,'Anterior',()=>{step--;show()});
-   btn(bar,step<steps.length-1?'Seguinte':'Criar Página',async b=>{
+   btn(bar,step<steps.length-1?'Seguinte':'✅ Concluir',async b=>{
     d[k]=file?(n.files[0]?await shrink(n.files[0]):d[k]||''):n.value.trim();
     if(k==='name'&&d.name.length<3)return say('O nome precisa de 3 letras ou mais.');
     if(k==='category'&&!d.category)return say('Escolhe uma categoria.');
@@ -10561,6 +10562,56 @@ _Z102_UI = r"""
 </script>
 """
 HTML = HTML.replace('</body></html>', _Z102_UI + '</body></html>', 1)
+
+_Z103_PREV_GET = ZYRAHandler.do_GET
+def _z103_get(self):
+    if self.path.split('?')[0] != '/api/social/names': return _Z103_PREV_GET(self)
+    if not self.current_user(): self.send_json(401, {'error': 'Inicia sessão para continuar.'}); return
+    with connect_db() as db:
+        self.send_json(200, {'names': [r['name'] for r in db.execute('SELECT name FROM auth_users ORDER BY name').fetchall()]})
+ZYRAHandler.do_GET = _z103_get
+
+_Z103_UI = r"""
+<style id="zyra-v603">#z3s{position:fixed;left:8px;right:8px;top:70px;z-index:6000;background:#1b1024;border:1px solid #8b20ff;border-radius:14px;max-height:40vh;overflow:auto}#z3s button{display:block;width:100%;text-align:left;padding:11px;background:none;border:0;color:#fff}</style>
+<script id="zyra-v603-js">
+(function(){
+ let names=null;const close=()=>document.getElementById('z3s')?.remove();
+ document.addEventListener('input',async e=>{
+  const f=e.target;if(!f.matches?.('input:not([type]),input[type=text],textarea'))return;
+  const m=f.value.slice(0,f.selectionStart).match(/(?:^|\s)@([^@\n]{0,30})$/);close();if(!m)return;
+  if(!names){try{names=(await socialRequest('/api/social/names')).names}catch(x){return}}
+  close();const q=m[1].toLowerCase(),hit=names.filter(n=>n.toLowerCase().startsWith(q)).slice(0,6);if(!hit.length)return;
+  const box=document.createElement('div');box.id='z3s';
+  hit.forEach(n=>{const b=document.createElement('button');b.type='button';b.textContent='@'+n;b.onpointerdown=ev=>{ev.preventDefault();const end=f.selectionStart,start=end-m[1].length;f.value=f.value.slice(0,start)+n+' '+f.value.slice(end);close();f.focus()};box.append(b)});
+  document.body.append(box);
+ });
+ document.addEventListener('focusout',()=>setTimeout(close,200));
+})();
+</script>
+"""
+HTML = HTML.replace('</body></html>', _Z103_UI + '</body></html>', 1)
+
+_Z104_UI = r"""
+<style id="zyra-v604">
+button.z4c{display:flex!important;flex-direction:column!important;align-items:center!important;justify-content:center!important;gap:12px!important;height:170px!important;min-height:0!important;border-radius:20px!important;border:1px solid #8b20ff88!important;background:#0c0614!important;color:#fff!important;font-weight:700}
+button.z4c:active{transform:scale(.96)}
+html body button.z4c.z4c span{display:block!important;width:auto!important;height:auto!important;font-size:15px!important;line-height:1.3!important;background:none!important;margin:0!important;box-shadow:none!important}
+html body button.z4c.z4c svg{width:84px!important;height:84px!important;flex:none!important;fill:none;stroke:#f6e8ff;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round;filter:drop-shadow(0 0 3px #c04dff) drop-shadow(0 0 10px #9b00ff)}
+</style>
+<script id="zyra-v604-js">
+(function(){
+ const I={foto:'<path d="M5 17h11l4-6h16l4 6h11a3 3 0 0 1 3 3v24a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3V20a3 3 0 0 1 3-3z"/><circle cx="28" cy="31" r="10"/><circle cx="28" cy="31" r="4"/><path d="M44 24h3"/>',
+  loop:'<circle cx="28" cy="28" r="24" stroke-dasharray="132 19"/><path d="M45 6v9h-9M22 18l17 10-17 10z"/>'};
+ function paint(){document.querySelectorAll('button:not(.z4c),[role=button]:not(.z4c)').forEach(b=>{
+  const t=b.textContent,k=/Foto\s*\/\s*publica/i.test(t)?'foto':/Loop\s*\/\s*v[ií]deo/i.test(t)?'loop':'';if(!k||t.length>60)return;
+  b.classList.add('z4c');const label=document.createElement('span');label.textContent=k==='foto'?'Foto / publicação':'Loop / vídeo';
+  b.innerHTML='<svg viewBox="0 0 56 56">'+I[k]+'</svg>';b.append(label);
+ })}
+ new MutationObserver(paint).observe(document.body,{childList:true,subtree:true});paint();
+})();
+</script>
+"""
+HTML = HTML.replace('</body></html>', _Z104_UI + '</body></html>', 1)
 
 if __name__ == "__main__":
     init_db()
