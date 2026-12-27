@@ -10189,6 +10189,13 @@ _Z97_UI = r"""
  const svg=k=>{const i=el('span','z5i');i.innerHTML='<svg viewBox="0 0 24 24"><path d="'+ic[k]+'"/></svg>';return i};
  const mem=(k,v)=>{try{if(v===undefined)return localStorage.getItem(k)||'';localStorage.setItem(k,v)}catch(e){return ''}};
  const home=()=>{document.getElementById('z97')?.remove();const h=document.getElementById('feed')?.closest('.screen');if(h)window.go(h.id)};
+ async function network(box,id,which){
+  const d=await api('/api/social/pages/network?id='+id);box.replaceChildren();which=which||'followers';
+  const bar=el('div');box.append(bar);[['followers','Seguidores ('+d.followers.length+')'],['following','A seguir ('+d.following.length+')']].forEach(([k,t])=>btn(bar,t,()=>network(box,id,k)));
+  const row=(x,on)=>{const r=el('div','z1p');r.append(el('b','',x.name+' '));if(x.id)btn(r,on?'Deixar de seguir':'Seguir',async()=>{await api('/api/social/pages/network','POST',{page_id:id,target_id:x.id});await network(box,id,which)});box.append(r)};
+  if(which==='followers'){d.followers.forEach(x=>row({name:x.name}));if(!d.followers.length)box.append(el('p','','Ainda não há seguidores.'))}
+  else{d.following.forEach(x=>row(x,true));if(!d.following.length)box.append(el('p','','A Página ainda não segue ninguém.'));if(d.others.length){box.append(el('h3','','Sugestões de Páginas'));d.others.forEach(x=>row(x,false))}}
+ }
  async function view(id,tab){
   const p=(await api('/api/social/pages/full?id='+id)).page,s=screen();s.firstChild.remove();
   const active=p.mine&&Number(mem('z101'))===p.id,as=active?p.id:0;
@@ -10198,6 +10205,12 @@ _Z97_UI = r"""
   top.append(el('b','',active?'A usar como Página':'Página'));
   if(p.mine){act(top,'edit','Editar',()=>form(id));act(top,'swap',active?'Meu perfil':'Usar Página',()=>{if(active){mem('z101','0');home();say('Voltaste ao teu perfil.')}else{mem('z101',String(id));return view(id)}})}
   dress(active?p:null,s);
+  if(active&&(!tab||['home','net','sms','notes'].includes(tab))){
+   s.replaceChildren();const k=tab||'home',box=el('div');
+   if(k!=='home')s.append(el('h2','',{net:'Seguidores e a seguir',sms:'SMS',notes:'Notificações'}[k]));s.append(box);
+   if(k==='home'){const row=el('div','z8who'),face=el('div','z8f',p.avatar?'':p.name[0]);if(p.avatar)face.style.backgroundImage='url("'+p.avatar+'")';row.append(face,el('b','',p.name));box.append(row);const list=el('div');box.append(list);await window.zyraPageFeed101(list,{...p,home:1},as)}
+   else if(k==='net')await network(box,id);else await window.zyraPageInbox(box,p,k);
+   return}
   const color=p.color||'#8b10ff',cv=el('div','cv'),av=el('div','av',p.avatar?'':p.name[0]);
   if(p.cover)cv.style.backgroundImage='url("'+p.cover+'")';if(p.avatar)av.style.backgroundImage='url("'+p.avatar+'")';av.style.backgroundColor=color;
   const head=el('div',p.layout==='left'?'':'c');head.append(el('h2','',p.name),el('div','',p.category+' · '+p.followers+' seguidores'));
@@ -10233,16 +10246,19 @@ _Z97_UI = r"""
   s.classList.add('z7');s.style.top=(top?Math.max(0,top.getBoundingClientRect().bottom):0)+'px';
   const b=profileBtn();if(b){saved.set(b,b.innerHTML);b.dataset.z7='1';const f=el('i','z7f',p.avatar?'':p.name[0]);if(p.avatar)f.style.backgroundImage='url("'+p.avatar+'")';b.replaceChildren(f,el('span','z7n',p.name.split(' ')[0]))}
  }
+ // qualquer ida ao início, como Página, abre o início da Página
+ const goOld=window.go;if(goOld)window.go=function(n){const r=goOld.apply(this,arguments),id=Number(mem('z101'));if(id&&n===document.getElementById('feed')?.closest('.screen')?.id)view(id,'home').catch(()=>{});return r};
  window.addEventListener('click',e=>{
   const id=Number(mem('z101')),b=e.target.closest?.('nav.bottom button,.top button,.top [onclick]');if(!id||!b)return;
   const key=(b.getAttribute('onclick')||'')+' '+b.textContent+' '+(b.getAttribute('aria-label')||'')+' '+(b.title||'');
   const stop=()=>{e.stopImmediatePropagation();e.preventDefault()},open=t=>{stop();view(id,t).catch(x=>say(x.message))};
-  if(b===profileBtn()||/friends|Amigos/i.test(key))open('about');
+  if(b===profileBtn())open('feed');
+  else if(/friends|Amigos/i.test(key))open('net');
   else if(/alerts|notif/i.test(key))open('notes');
   else if(/chat|messages|SMS|Conversas/i.test(key))open('sms');
   else if(/loops/i.test(key)){stop();say('Os Loops como Página ainda não estão prontos.')}
-  else if(b.matches('.createNav')||/Criar|^\s*[+＋]/.test(key))view(id,'feed').then(()=>document.querySelector('#z97 textarea')?.focus()),stop();
-  else if(b.querySelector('.zyraMini')||b.matches('.zyraMini')||/Início|'home'|'feed'/.test(key))open('feed');
+  else if(b.matches('.createNav')||/Criar|^\s*[+＋]/.test(key))view(id,'home').then(()=>document.querySelector('#z97 textarea')?.focus()),stop();
+  else if(b.querySelector('.zyraMini')||b.matches('.zyraMini')||/Início|'home'|'feed'/.test(key))open('home');
   else document.getElementById('z97')?.remove();
  },true);
  setTimeout(()=>{const n=Number(mem('z101'));if(n)view(n).catch(()=>{})},1500);
@@ -10403,6 +10419,7 @@ def _z101_route(self, post):
     try:
         data = self.read_json() if post else dict(x.split('=', 1) for x in query.split('&') if '=' in x)
         with connect_db() as db:
+            db.execute('CREATE TABLE IF NOT EXISTS z108_follow(page_id INTEGER, target_id INTEGER, PRIMARY KEY(page_id,target_id))')
             db.execute('CREATE TABLE IF NOT EXISTS z101_posts(id INTEGER PRIMARY KEY AUTOINCREMENT, page_id INTEGER, body TEXT, image TEXT, created REAL)')
             db.execute('CREATE TABLE IF NOT EXISTS z101_acts(post_id INTEGER, actor TEXT, kind TEXT, name TEXT, body TEXT, key TEXT, PRIMARY KEY(post_id,actor,kind,key))')
             def page(pid):
@@ -10442,7 +10459,7 @@ def _z101_route(self, post):
                         self.send_json(400, {'error': 'Ação inválida.'}); return
                 self.send_json(200, {'ok': True}); return
             only = int(data.get('id') or 0)
-            rows = db.execute('SELECT x.*, p.name, p.avatar, p.privacy, p.owner_id FROM z101_posts x JOIN zyra_pages p ON p.id=x.page_id WHERE (?=0 OR x.page_id=?) AND (p.privacy=\'public\' OR p.owner_id=?) ORDER BY x.id DESC LIMIT 20', (only, only, user['id'])).fetchall()
+            rows = db.execute('SELECT x.*, p.name, p.avatar, p.privacy, p.owner_id FROM z101_posts x JOIN zyra_pages p ON p.id=x.page_id WHERE (?=0 OR x.page_id=? OR (?=1 AND x.page_id IN (SELECT target_id FROM z108_follow WHERE page_id=?))) AND (p.privacy=\'public\' OR p.owner_id=?) ORDER BY x.id DESC LIMIT 20', (only, only, int(data.get('home') == '1' and as_page == only), only, user['id'])).fetchall()
             posts = []
             for r in rows:
                 acts = db.execute('SELECT actor,kind,name,body FROM z101_acts WHERE post_id=? ORDER BY rowid', (r['id'],)).fetchall()
@@ -10570,10 +10587,10 @@ _Z103_UI = r"""
   const list=el('div');
   if(p.mine&&as){const t=el('textarea'),f=el('input');t.placeholder='Publicar como '+p.name+'…';f.type='file';f.accept='image/*';s.append(t,f);
    btn(s,'Publicar',async()=>{const x=f.files[0];if(x&&x.size>2e6)return say('Escolhe uma foto até 2 MB.');const image=x?await new Promise(ok=>{const r=new FileReader();r.onload=()=>ok(r.result);r.readAsDataURL(x)}):'';await send({action:'publish',page_id:p.id,body:t.value,image});t.value='';f.value=''});
-   const pref=btn(s,'',()=>{mem(mem()==='all'?'':'all');return load()});pref.dataset.pref='1'}
+   if(!p.home){const pref=btn(s,'',()=>{mem(mem()==='all'?'':'all');return load()});pref.dataset.pref='1'}}
   const send=async d=>{await socialRequest(U,'POST',{...d,as});await load()};
-  async function load(){const all=as&&mem()==='all',pref=s.querySelector('[data-pref]');if(pref)pref.textContent=all?'A ver: todas as Páginas':'A ver: só a minha Página';
-   const r=await socialRequest(U+'?id='+(all?0:p.id)+'&as='+as);
+  async function load(){const all=!p.home&&as&&mem()==='all',pref=s.querySelector('[data-pref]');if(pref)pref.textContent=all?'A ver: todas as Páginas':'A ver: só a minha Página';
+   const r=await socialRequest(U+'?id='+(all?0:p.id)+'&as='+as+(p.home?'&home=1':''));
    list.replaceChildren(...r.posts.map(x=>{const c=el('div','z1p'),bar=el('div');c.append(el('b','',x.name),el('p','',x.body));if(x.image){const m=el('img');m.src=x.image;c.append(m)}c.append(bar);
     btn(bar,(x.liked?'♥ ':'♡ ')+x.likes,()=>send({action:'like',post_id:x.id}));
     btn(bar,'➤ '+x.shares,async()=>{const t=x.name+': '+x.body+' '+location.origin;if(navigator.share)await navigator.share({text:t});else await navigator.clipboard.writeText(t);await send({action:'share',post_id:x.id})});
@@ -10594,6 +10611,7 @@ _Z103_UI = r"""
 })();
 </script>
 <style id="zyra-v605">
+.z8who{display:flex;gap:10px;align-items:center;margin-bottom:8px}.z8f{width:46px;height:46px;border-radius:50%;background:#8b10ff center/cover;display:grid;place-items:center;font-weight:700}
 #z97.z7{z-index:10;padding-bottom:130px}
 html body nav.bottom .z7n{font-size:11px!important;line-height:14px!important}
 .z7f{display:block;width:26px;height:26px;margin:0 auto;border-radius:50%;background:#8b10ff center/cover;font:700 13px/26px sans-serif;font-style:normal;text-align:center}
@@ -10649,6 +10667,40 @@ html body button.z4c.z4c svg{width:84px!important;height:84px!important;flex:non
 </script>
 """
 HTML = HTML.replace('</body></html>', _Z104_UI + '</body></html>', 1)
+
+_Z108_PREV_GET, _Z108_PREV_POST = ZYRAHandler.do_GET, ZYRAHandler.do_POST
+def _z108_route(self, post):
+    path, _, query = self.path.partition('?')
+    if path != '/api/social/pages/network':
+        return (_Z108_PREV_POST if post else _Z108_PREV_GET)(self)
+    user = self.current_user()
+    if not user: self.send_json(401, {'error': 'Inicia sessão para continuar.'}); return
+    try:
+        data = self.read_json() if post else {}
+        pid = int(data['page_id'] if post else query.partition('id=')[2])
+        with connect_db() as db:
+            db.execute('CREATE TABLE IF NOT EXISTS z108_follow(page_id INTEGER, target_id INTEGER, PRIMARY KEY(page_id,target_id))')
+            if not db.execute('SELECT 1 FROM zyra_pages WHERE id=? AND owner_id=?', (pid, user['id'])).fetchone():
+                self.send_json(403, {'error': 'Não geres essa Página.'}); return
+            if post:
+                target = int(data['target_id'])
+                if not db.execute('DELETE FROM z108_follow WHERE page_id=? AND target_id=?', (pid, target)).rowcount:
+                    if target == pid or not db.execute("SELECT 1 FROM zyra_pages WHERE id=? AND privacy='public'", (target,)).fetchone():
+                        self.send_json(400, {'error': 'Página inválida.'}); return
+                    db.execute('INSERT INTO z108_follow VALUES(?,?)', (pid, target))
+                self.send_json(200, {'ok': True}); return
+            def rows(sql):
+                return [dict(r) for r in db.execute(sql, (pid,)).fetchall()]
+            people = rows('SELECT u.name FROM zyra_page_follows f JOIN auth_users u ON u.id=f.user_id WHERE f.page_id=?')
+            pages = rows('SELECT p.name FROM z108_follow f JOIN zyra_pages p ON p.id=f.page_id WHERE f.target_id=?')
+            following = rows('SELECT p.id,p.name FROM z108_follow f JOIN zyra_pages p ON p.id=f.target_id WHERE f.page_id=?')
+            others = rows("SELECT id,name FROM zyra_pages WHERE id<>? AND privacy='public' ORDER BY id DESC LIMIT 30")
+            seen = {x['id'] for x in following}
+            self.send_json(200, {'followers': people + pages, 'following': following, 'others': [x for x in others if x['id'] not in seen]})
+    except (KeyError, ValueError, TypeError):
+        self.send_json(400, {'error': 'Pedido inválido.'})
+ZYRAHandler.do_GET = lambda self: _z108_route(self, False)
+ZYRAHandler.do_POST = lambda self: _z108_route(self, True)
 
 if __name__ == "__main__":
     init_db()
