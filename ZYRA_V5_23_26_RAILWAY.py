@@ -10094,7 +10094,7 @@ html body #loops .zyra-loop-author .zyra-loop-follow{display:inline-block!import
  },true);
  let photos=null,at=0,wait;
  async function paint(){
-  if(!photos||Date.now()-at>30000){try{photos=(await socialRequest('/api/social/avatars')).avatars;at=Date.now()}catch(e){return}}
+  if(!photos||Date.now()-at>30000){try{photos=(await socialRequest('/api/social/avatars')).avatars||{};at=Date.now()}catch(e){return}}
   document.querySelectorAll('.avatar,.z95 header i').forEach(a=>{
    let name='';for(let n=a,k=0;n&&k<3&&!name;k++,n=n.parentElement)name=n.parentElement?.querySelector('b,strong')?.textContent.trim()||'';
    const src=photos[name],letter=a.textContent.trim();
@@ -10185,16 +10185,35 @@ _Z97_UI = r"""
   });
  }
  function followBtn(box,id,on){const b=btn(box,on?'A seguir':'Seguir',async()=>{await api('/api/social/pages/'+(on?'unfollow':'follow'),'POST',{page_id:id});on=!on;b.textContent=on?'A seguir':'Seguir'});return b}
- async function view(id){
-  const p=(await api('/api/social/pages/full?id='+id)).page,s=screen(),info=el('div',p.layout==='left'?'':'c');
-  const cv=el('div','cv'),av=el('div','av');if(p.cover)cv.style.backgroundImage='url("'+p.cover+'")';if(p.avatar)av.style.backgroundImage='url("'+p.avatar+'")';
-  const color=p.color||'#8b10ff';cv.style.borderBottom='4px solid '+color;av.style.backgroundColor=color;
-  info.append(el('h2','',p.name),el('div','',p.category+' · '+p.followers+' seguidores'),el('p','',p.description));
-  [['📞','phone'],['✉️','email'],['📍','location'],['🕒','hours'],['📅','since']].forEach(([i,k])=>{if(p[k])info.append(el('p','',i+' '+p[k]))});
-  if(/^https?:\/\//i.test(p.site||'')){const a=el('a','','🔗 '+p.site);a.href=p.site;a.target='_blank';a.rel='noopener';a.style.color='#c98cff';info.append(a,el('br'))}
-  if(p.mine)btn(info,'Editar Página',()=>form(id));else followBtn(info,id,p.following);
-  s.append(cv,av,info);await window.zyraPageFeed101(s,p);await reviews(s,id);
+ const ic={back:'M15 4l-8 8 8 8',edit:'M4 20h4L19 9l-4-4L4 16zM13 7l4 4',chat:'M8 20a9 9 0 1 0-4-4l-1 5z',bell:'M6 17v-6a6 6 0 0 1 12 0v6l2 2H4zM10 22h4',swap:'M4 8h15l-4-4M20 16H5l4 4',feed:'M4 11l8-7 8 7v9H4z',info:'M12 11v6M12 7v1M12 2a10 10 0 1 0 .1 0',star:'M12 3l3 6 6 1-4.500 4 1 7-5.500-3-5.500 3 1-7L3 10l6-1z',phone:'M5 3h4l2 5-3 2a12 12 0 0 0 6 6l2-3 5 2v4a2 2 0 0 1-2 2A17 17 0 0 1 3 5a2 2 0 0 1 2-2z',mail:'M3 5h18v14H3zM3 6l9 7 9-7',pin:'M12 22s7-7 7-12a7 7 0 0 0-14 0c0 5 7 12 7 12zM12 8v4M10 10h4',clock:'M12 6v6l4 2M12 2a10 10 0 1 0 .1 0',cal:'M4 5h16v16H4zM4 10h16M8 3v4M16 3v4',link:'M10 14l4-4M9 7l2-2a5 5 0 0 1 7 7l-2 2M15 17l-2 2a5 5 0 0 1-7-7l2-2'};
+ const svg=k=>{const i=el('span','z5i');i.innerHTML='<svg viewBox="0 0 24 24"><path d="'+ic[k]+'"/></svg>';return i};
+ const mem=(k,v)=>{try{if(v===undefined)return localStorage.getItem(k)||'';localStorage.setItem(k,v)}catch(e){return ''}};
+ const home=()=>{document.getElementById('z97')?.remove();const h=document.getElementById('feed')?.closest('.screen');if(h)window.go(h.id)};
+ async function view(id,tab){
+  const p=(await api('/api/social/pages/full?id='+id)).page,s=screen();s.firstChild.remove();
+  const active=p.mine&&Number(mem('z101'))===p.id,as=active?p.id:0;
+  const act=(to,icon,label,fn,cls)=>{const b=el('button',cls||'z5a');b.type='button';b.append(svg(icon),el('span','',label));b.onclick=()=>Promise.resolve(fn(b)).catch(e=>say(e.message));to.append(b);return b};
+  const top=el('div','z5top');s.append(top);
+  if(!active)act(top,'back','Voltar',()=>s.remove());
+  top.append(el('b','',active?'A usar como Página':'Página'));
+  if(p.mine){act(top,'edit','Editar',()=>form(id));act(top,'swap',active?'Meu perfil':'Usar Página',()=>{if(active){mem('z101','0');home();say('Voltaste ao teu perfil.')}else{mem('z101',String(id));return view(id)}})}
+  const color=p.color||'#8b10ff',cv=el('div','cv'),av=el('div','av',p.avatar?'':p.name[0]);
+  if(p.cover)cv.style.backgroundImage='url("'+p.cover+'")';if(p.avatar)av.style.backgroundImage='url("'+p.avatar+'")';av.style.backgroundColor=color;
+  const head=el('div',p.layout==='left'?'':'c');head.append(el('h2','',p.name),el('div','',p.category+' · '+p.followers+' seguidores'));
+  if(!p.mine)followBtn(head,id,p.following);s.append(cv,av,head);
+  const tabs=el('div','z5tabs'),box=el('div');s.append(tabs,box);const all={};
+  const open=async k=>{for(const t in all)all[t].classList.toggle('on',t===k);box.replaceChildren();const part=el('div');box.append(part);
+   if(k==='feed')await window.zyraPageFeed101(part,p,as);
+   if(k==='about'){part.append(el('p','',p.description));[['phone','phone'],['mail','email'],['pin','location'],['clock','hours'],['cal','since'],['link','site']].forEach(([i,f])=>{if(!p[f])return;const r=el('div','z5row');r.append(svg(i));
+     if(f==='site'&&/^https?:\/\//i.test(p[f])){const a=el('a','',p[f]);a.href=p[f];a.target='_blank';a.rel='noopener';r.append(a)}else r.append(el('span','',p[f]));part.append(r)})}
+   if(k==='sms'||k==='notes')await window.zyraPageInbox(part,p,k);
+   if(k==='stars')await reviews(part,id);
+  };
+  [['feed','feed','Feed'],['about','info','Sobre'],['sms','chat','SMS'],['notes','bell','Avisos'],['stars','star','Críticas']].forEach(([k,i,l])=>{if(k==='notes'&&!p.mine)return;all[k]=act(tabs,i,l,()=>open(k))});
+  if(p.mine)socialRequest('/api/social/pages/inbox?page_id='+id).then(d=>{if(d.unread_msgs)all.sms.dataset.n=d.unread_msgs;if(d.unread_notes)all.notes.dataset.n=d.unread_notes}).catch(()=>{});
+  await open(tab||'feed');
  }
+ setTimeout(()=>{const n=Number(mem('z101'));if(n)view(n).catch(()=>{})},1500);
  async function reviews(s,id){
   const box=el('div');s.append(box);
   const d=await api('/api/social/pages/reviews?id='+id),stars=n=>'★'.repeat(n)+'☆'.repeat(5-n);
@@ -10410,42 +10429,6 @@ _Z101_UI = r"""
 .z1p{border:1px solid #51276b;border-radius:16px;padding:12px;margin:10px 0;text-align:left}
 .z1p img{width:100%;border-radius:12px}
 </style>
-<script id="zyra-v601-js">
-(function(){
- const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
- const U='/api/social/pages/feed',say=t=>window.toast?.(t);
- const get=()=>{try{return Number(localStorage.getItem('z101')||0)}catch(e){return 0}},set=v=>{try{localStorage.setItem('z101',v)}catch(e){}};
- const btn=(box,t,fn)=>{const b=el('button','z97b',t);b.type='button';b.onclick=()=>Promise.resolve(fn()).catch(e=>say(e.message));box.append(b);return b};
- window.zyraPageFeed101=async function(s,p){
-  if(get()&&!p.mine)set(0);
-  const as=p.mine&&get()===p.id?p.id:(get()||0),tools=el('div'),list=el('div');let all=false;
-  if(p.mine){
-   if(as===p.id){tools.append(el('p','','✅ Estás a usar o ZYRA como '+p.name));btn(tools,'Voltar ao meu perfil',()=>{set(0);window.openZYRAPage530(p.id)});
-    btn(tools,'Feed da Página',()=>{all=false;load()});btn(tools,'Explorar Páginas',()=>{all=true;load()});btn(tools,'Loops',()=>{s.remove();window.go('loops')})}
-   else btn(tools,'🔁 Usar como Página',()=>{set(p.id);window.openZYRAPage530(p.id)});
-   const text=el('textarea'),file=el('input');text.placeholder='Publicar como '+p.name+'…';file.type='file';file.accept='image/*';tools.append(text,file);
-   btn(tools,'Publicar',async()=>{const f=file.files[0];if(f&&f.size>2e6)return say('Escolhe uma foto até 2 MB.');
-    const image=f?await new Promise(ok=>{const r=new FileReader();r.onload=()=>ok(r.result);r.readAsDataURL(f)}):'';
-    await send({action:'publish',page_id:p.id,body:text.value,image});text.value='';file.value=''});
-  }
-  const send=async d=>{await socialRequest(U,'POST',{...d,as});await load()};
-  async function load(){
-   const r=await socialRequest(U+'?id='+(all?0:p.id)+'&as='+as);
-   list.replaceChildren(...r.posts.map(x=>{const c=el('div','z1p');c.append(el('b','',x.name),el('p','',x.body));if(x.image){const i=el('img');i.src=x.image;c.append(i)}
-    const bar=el('div');c.append(bar);
-    btn(bar,(x.liked?'♥ ':'♡ ')+x.likes,()=>send({action:'like',post_id:x.id}));
-    btn(bar,'➤ '+x.shares,async()=>{const t=x.name+': '+x.body;if(navigator.share)await navigator.share({text:t,url:location.origin});else await navigator.clipboard.writeText(t+' '+location.origin);await send({action:'share',post_id:x.id})});
-    if(x.mine)btn(bar,'Apagar',()=>{const y=btn(bar,'Confirmar apagar',()=>send({action:'delete',post_id:x.id}))});
-    x.comments.forEach(m=>c.append(el('p','','💬 '+m.name+': '+m.body)));
-    const i=el('input');i.placeholder='Comentar…';c.append(i);btn(c,'Enviar',()=>i.value.trim()&&send({action:'comment',post_id:x.id,body:i.value}));return c}));
-   if(!r.posts.length)list.append(el('p','','Ainda não há publicações.'));
-  }
-  s.append(tools,list);await load();
- };
- // reabre a Página quando a pessoa volta ao app
- setTimeout(()=>{if(get()&&window.openZYRAPage530)window.openZYRAPage530(get())},1500);
-})();
-</script>
 """
 HTML = HTML.replace('</body></html>', _Z101_UI + '</body></html>', 1)
 
@@ -10533,33 +10516,6 @@ _Z102_UI = r"""
 .z2b{position:relative}
 .z2b[data-n]:after{content:attr(data-n);position:absolute;top:-4px;right:-4px;min-width:17px;padding:0 4px;border-radius:9px;background:#ff1f50;color:#fff;font:700 11px/17px sans-serif;text-align:center}
 </style>
-<script id="zyra-v602-js">
-(function(){
- const el=(t,x)=>{const e=document.createElement(t);if(x!=null)e.textContent=x;return e};
- const U='/api/social/pages/inbox',badge=(b,n)=>{b.classList.add('z2b');n?b.dataset.n=n>99?'99+':n:delete b.dataset.n};
- async function count(){try{const n=(await socialRequest('/api/social/unread')).count;document.querySelectorAll('[onclick*="alerts"]').forEach(b=>badge(b,n))}catch(e){}}
- setInterval(()=>{if(!document.hidden)count()},30000);setTimeout(count,2000);
- const inner=window.zyraPageFeed101;
- window.zyraPageFeed101=async function(s,p){
-  const bar=el('div'),box=el('div');s.append(bar,box);
-  const button=(to,t,fn)=>{const b=el('button',t);b.type='button';b.className='z97b';b.onclick=()=>fn().catch(e=>window.toast?.(e.message));to.append(b);return b};
-  const load=see=>socialRequest(U+'?page_id='+p.id+(see?'&see='+see:''));
-  async function sms(){
-   const d=await load('msgs');box.replaceChildren(el('h3','SMS da Página'));badge(sm,0);
-   const talk=(uid,msgs)=>{msgs.forEach(m=>box.append(el('p',(m.from_page?p.name:m.name)+': '+m.body)));const i=el('input');i.placeholder='Mensagem…';box.append(i);
-    button(box,'Enviar',async()=>{if(!i.value.trim())return;await socialRequest(U,'POST',{page_id:p.id,user_id:uid,body:i.value});await sms()})};
-   if(!d.owner)return talk(0,d.messages);
-   const ids=[...new Set(d.messages.map(m=>m.user_id))];
-   ids.forEach(u=>{const all=d.messages.filter(m=>m.user_id===u);box.append(el('h4',all[0].name));talk(u,all)});
-   if(!ids.length)box.append(el('p','Ainda não há mensagens.'));
-  }
-  const sm=button(bar,p.mine?'💬 SMS':'💬 Enviar SMS',sms);
-  let nt;if(p.mine)nt=button(bar,'🔔 Notificações',async()=>{const d=await load('notes');badge(nt,0);box.replaceChildren(el('h3','Notificações'),...d.notes.map(t=>el('p',t)));if(!d.notes.length)box.append(el('p','Sem notificações.'))});
-  try{const d=await load();badge(sm,d.unread_msgs);if(nt)badge(nt,d.unread_notes)}catch(e){}
-  await inner(s,p);
- };
-})();
-</script>
 """
 HTML = HTML.replace('</body></html>', _Z102_UI + '</body></html>', 1)
 
@@ -10572,6 +10528,52 @@ def _z103_get(self):
 ZYRAHandler.do_GET = _z103_get
 
 _Z103_UI = r"""
+<script id="zyra-v605-js">
+(function(){
+ const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
+ const say=t=>window.toast?.(t),U='/api/social/pages/feed',V='/api/social/pages/inbox';
+ const btn=(box,t,fn)=>{const b=el('button','z97b',t);b.type='button';b.onclick=()=>Promise.resolve(fn()).catch(e=>say(e.message));box.append(b);return b};
+ const mem=v=>{try{if(v===undefined)return localStorage.getItem('z5f')||'';localStorage.setItem('z5f',v)}catch(e){return ''}};
+ window.zyraPageFeed101=async function(s,p,as){
+  const list=el('div');
+  if(p.mine&&as){const t=el('textarea'),f=el('input');t.placeholder='Publicar como '+p.name+'…';f.type='file';f.accept='image/*';s.append(t,f);
+   btn(s,'Publicar',async()=>{const x=f.files[0];if(x&&x.size>2e6)return say('Escolhe uma foto até 2 MB.');const image=x?await new Promise(ok=>{const r=new FileReader();r.onload=()=>ok(r.result);r.readAsDataURL(x)}):'';await send({action:'publish',page_id:p.id,body:t.value,image});t.value='';f.value=''});
+   const pref=btn(s,'',()=>{mem(mem()==='all'?'':'all');return load()});pref.dataset.pref='1'}
+  const send=async d=>{await socialRequest(U,'POST',{...d,as});await load()};
+  async function load(){const all=as&&mem()==='all',pref=s.querySelector('[data-pref]');if(pref)pref.textContent=all?'A ver: todas as Páginas':'A ver: só a minha Página';
+   const r=await socialRequest(U+'?id='+(all?0:p.id)+'&as='+as);
+   list.replaceChildren(...r.posts.map(x=>{const c=el('div','z1p'),bar=el('div');c.append(el('b','',x.name),el('p','',x.body));if(x.image){const m=el('img');m.src=x.image;c.append(m)}c.append(bar);
+    btn(bar,(x.liked?'♥ ':'♡ ')+x.likes,()=>send({action:'like',post_id:x.id}));
+    btn(bar,'➤ '+x.shares,async()=>{const t=x.name+': '+x.body+' '+location.origin;if(navigator.share)await navigator.share({text:t});else await navigator.clipboard.writeText(t);await send({action:'share',post_id:x.id})});
+    if(x.mine&&as)btn(bar,'Apagar',()=>{btn(bar,'Confirmar apagar',()=>send({action:'delete',post_id:x.id}))});
+    x.comments.forEach(m=>c.append(el('p','',m.name+': '+m.body)));const n=el('input');n.placeholder='Comentar…';c.append(n);btn(c,'Enviar',()=>n.value.trim()&&send({action:'comment',post_id:x.id,body:n.value}));return c}));
+   if(!r.posts.length)list.append(el('p','','Ainda não há publicações.'))}
+  s.append(list);await load();
+ };
+ window.zyraPageInbox=async function(box,p,k){
+  const d=await socialRequest(V+'?page_id='+p.id+'&see='+(k==='sms'?'msgs':'notes'));box.replaceChildren();
+  if(k==='notes'){d.notes.forEach(t=>box.append(el('p','z1p',t)));if(!d.notes.length)box.append(el('p','','Sem notificações.'));return}
+  const talk=(uid,msgs)=>{msgs.forEach(m=>box.append(el('p','z1p',(m.from_page?p.name:m.name)+': '+m.body)));const i=el('input');i.placeholder='Mensagem…';box.append(i);btn(box,'Enviar',async()=>{if(!i.value.trim())return;await socialRequest(V,'POST',{page_id:p.id,user_id:uid,body:i.value});await window.zyraPageInbox(box,p,k)})};
+  if(!d.owner)return talk(0,d.messages);
+  const ids=[...new Set(d.messages.map(m=>m.user_id))];ids.forEach(u=>{const a=d.messages.filter(m=>m.user_id===u);box.append(el('h4','',a[0].name));talk(u,a)});if(!ids.length)box.append(el('p','','Ainda não há mensagens.'));
+ };
+ async function count(){try{const n=(await socialRequest('/api/social/unread')).count;document.querySelectorAll('[onclick*="alerts"]').forEach(b=>{b.classList.add('z2b');n?b.dataset.n=n:delete b.dataset.n})}catch(e){}}
+ setInterval(()=>{if(!document.hidden)count()},30000);setTimeout(count,2000);
+})();
+</script>
+<style id="zyra-v605">
+.z5i svg{display:block;width:24px;height:24px;fill:none;stroke:#f6e8ff;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;filter:drop-shadow(0 0 3px #c04dff) drop-shadow(0 0 7px #9b00ff)}
+#z97 .z5top{display:flex;gap:6px;align-items:center;margin-bottom:10px}
+#z97 .z5top b{flex:1}
+#z97 .z5a{position:relative;display:flex;flex-direction:column;align-items:center;gap:5px;background:#170f20;border:1px solid #6b2a9966;border-radius:14px;color:#fff;padding:9px 8px;font-size:11px}
+#z97 .z5tabs{display:flex;gap:6px;margin:14px 0}
+#z97 .z5tabs .z5a{flex:1}
+#z97 .z5tabs .on{border-color:#c04dff;background:#35064f}
+#z97 .z5a[data-n]:after{content:attr(data-n);position:absolute;top:2px;right:4px;background:#ff1f50;border-radius:9px;padding:0 5px}
+#z97 .z5row{display:flex;gap:14px;align-items:center;padding:12px;border-bottom:1px solid #6b2a9955;overflow-wrap:anywhere}
+#z97 .z5row a{color:#c98cff}
+#z97 .av{display:grid;place-items:center;font:700 34px sans-serif}
+</style>
 <style id="zyra-v603">#z3s{position:fixed;left:8px;right:8px;top:70px;z-index:6000;background:#1b1024;border:1px solid #8b20ff;border-radius:14px;max-height:40vh;overflow:auto}#z3s button{display:block;width:100%;text-align:left;padding:11px;background:none;border:0;color:#fff}</style>
 <script id="zyra-v603-js">
 (function(){
