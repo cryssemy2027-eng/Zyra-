@@ -9598,6 +9598,7 @@ def _zyra_v591_get(self):
                 item['is_saved'] = bool(db.execute(
                     'SELECT 1 FROM zyra_loop_saves WHERE user_id=? AND loop_kind=? AND loop_id=?',
                     (user['id'],kind,item['id'])).fetchone())
+                item['save_count'] = db.execute('SELECT COUNT(*) FROM zyra_loop_saves WHERE loop_kind=? AND loop_id=?',(kind,item['id'])).fetchone()[0]
         original_send_loops(200,payload)
         return
     if route != '/api/social/feed':
@@ -9887,8 +9888,73 @@ _ZYRA_V593_INTERACTIONS = r"""
 </script>
 """
 HTML = HTML.replace('</body></html>', _ZYRA_V593_INTERACTIONS + '</body></html>', 1)
-HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.93</title>', HTML, count=1, flags=re.I)
+HTML = re.sub(r'<title>ZYRA — [^<]+</title>', '<title>ZYRA — V5.23.94</title>', HTML, count=1, flags=re.I)
 
+
+
+# ZYRA V5.23.94 — tela de Loops igual à imagem de referência
+_ZYRA_V594_UI = r"""
+<style id="zyra-v594">
+body.zyra-loops-reference #loops{position:fixed!important;inset:0;z-index:15;background:#000!important}
+body.zyra-loops-reference #loops #zyraLoopsFeed,body.zyra-loops-reference #loops .zyra-loop-video-card{height:100dvh!important;min-height:0!important;padding:0!important}
+#loops .zyra-v592-loop-topbar{position:absolute;top:env(safe-area-inset-top,0px);left:0;right:0;z-index:20;background:transparent!important}
+#loops .zyra-loop-video-card:before{background:linear-gradient(transparent 62%,#000b)!important}
+#loops .zyra-loop-video-overlay{bottom:calc(98px + env(safe-area-inset-bottom))!important;right:84px!important;padding:0!important}
+#loops .zyra-loop-author .avatar{width:38px!important;height:38px!important;flex-basis:38px!important;border:0!important;background:linear-gradient(135deg,#8b10ff,#d816e8)}
+#loops .zyra-loop-author .small,#loops .zyra-loop-author .zyra-loop-follow{display:none!important}
+#loops .z94-tags{display:flex;flex-wrap:wrap;gap:8px;margin-top:9px;pointer-events:auto}
+#loops .z94-tags span,#loops .z94-tags button{border:1px solid #8a20d0;border-radius:20px;background:#35064fcc;color:#fff;padding:4px 11px;font-size:12px;font-weight:700}
+#loops .z94-tags:not(.open) span:nth-of-type(n+5){display:none}
+#loops .zyra-loop-video-overlay .zyra-loop-progress{display:block!important;position:static!important;height:3px!important;margin:10px 0}
+#loops .z94-sound{font-size:12px;color:#fff}
+#loops .zyra-loop-v591-rail{top:auto!important;transform:none!important;bottom:calc(104px + env(safe-area-inset-bottom))!important;z-index:11}
+#loops .zyra-loop-v591-rail button{background:transparent!important;box-shadow:none!important;border:0!important}
+#loops .zyra-v593-follow-plus{background:#9b00ff!important;border-radius:50%!important}
+#loops .zyra-loop-v591-more{background:#9b00ff!important}
+#loops .zyra-v591-icon{display:block;width:48px;height:42px;margin:auto;font-size:0!important;background:#fff;-webkit-mask:var(--i) center/contain no-repeat;mask:var(--i) center/contain no-repeat}
+#loops [data-z="like"]{--i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill-rule='evenodd' d='M12 21C5 15.500 2 12 2 8.500A5.500 5.500 0 0 1 12 5.300 5.500 5.500 0 0 1 22 8.500c0 3.500-3 7-10 12.500z'/%3E%3C/svg%3E")}
+#loops [data-z="like"].is-liked .zyra-v591-icon{background:#ff1f78}
+#loops [data-z="comment"]{--i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill-rule='evenodd' d='M12 3C6 3 2 6.700 2 11.500c0 2.300 1 4.300 2.700 5.800L3.500 21.500l5-1.700c1.100.3 2.300.5 3.500.5 6 0 10-3.900 10-8.800S18 3 12 3zM5.800 11.500a1.500 1.500 0 1 0 3 0a1.500 1.500 0 1 0-3 0zm4.700 0a1.500 1.500 0 1 0 3 0a1.500 1.500 0 1 0-3 0zm4.700 0a1.500 1.500 0 1 0 3 0a1.500 1.500 0 1 0-3 0z'/%3E%3C/svg%3E")}
+#loops [data-z="save"]{--i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill-rule='evenodd' d='M5 2h14v20l-7-5-7 5z'/%3E%3C/svg%3E")}
+#loops [data-z="save"].saved .zyra-v591-icon{background:#9b00ff}
+#loops [data-z="share"]{--i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill-rule='evenodd' d='M14 4l8 8-8 8v-5c-6 0-9 2-12 5 1-7 5-11 12-11z'/%3E%3C/svg%3E")}
+</style>
+<script id="zyra-v594-js">
+(function(){
+ const feed=document.getElementById('zyraLoopsFeed');if(!feed)return;
+ const fmt=n=>new Intl.NumberFormat('pt-BR',{notation:'compact',maximumFractionDigits:1}).format(n);
+ const el=(t,c,x)=>{const e=document.createElement(t);e.className=c;e.textContent=x||'';return e};
+ function decorate(){
+  feed.querySelectorAll('.zyra-loop-video-card').forEach(card=>{
+   const rail=card.querySelector('.zyra-loop-v591-rail');if(!rail)return;
+   const item=(window.zyraLoopsLastItems591||[]).find(x=>Number(x.id)===Number(card.dataset.loopId)&&(x.page_id?'page':'user')===card.dataset.loopKind)||{};
+   const btns=[...rail.querySelectorAll(':scope>button:not(.zyra-loop-v591-more)')].filter(b=>b.querySelector('.zyra-v591-icon'));
+   ['like','comment','save','share'].forEach((k,i)=>{if(btns[i])btns[i].dataset.z=k});
+   btns.forEach(b=>{
+    const s=b.querySelector('small');if(!s)return;
+    if(b.dataset.z==='save'&&/^Guarda/.test(s.textContent)){
+     const on=s.textContent==='Guardado';
+     if(!b.dataset.base)b.dataset.base=Math.max(0,Number(item.save_count||0)-(on?1:0));
+     b.classList.toggle('saved',on);s.textContent=fmt(Number(b.dataset.base)+(on?1:0));
+    }else if(/^\d{4,}$/.test(s.textContent))s.textContent=fmt(Number(s.textContent));
+   });
+   if(card.dataset.v594)return;card.dataset.v594='1';
+   const box=card.querySelector('.zyra-loop-video-overlay');if(!box)return;
+   const list=String(item.tags||'').split(/[\s,#]+/).filter(Boolean);
+   if(list.length){
+    const tags=el('div','z94-tags');list.forEach(t=>tags.append(el('span','','#'+t)));
+    if(list.length>4){const m=el('button','','...');m.type='button';m.onclick=()=>tags.classList.toggle('open');tags.append(m)}
+    box.append(tags);
+   }
+   const bar=card.querySelector('.zyra-loop-progress');if(bar)box.append(bar);
+   box.append(el('div','z94-sound','♫  Som original - ZYRA Loops'));
+  });
+ }
+ new MutationObserver(decorate).observe(feed,{childList:true,subtree:true,characterData:true});decorate();
+})();
+</script>
+"""
+HTML = HTML.replace('</body></html>', _ZYRA_V594_UI + '</body></html>', 1)
 
 if __name__ == "__main__":
     init_db()
