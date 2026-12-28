@@ -952,6 +952,9 @@ class ZYRAHandler(BaseHTTPRequestHandler):
     def send_json(self, status, payload, cookie=None, clear_cookie=False):
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
+        if len(body) > 1400 and "gzip" in self.headers.get("Accept-Encoding", ""):
+            body = __import__("gzip").compress(body, 4)
+            self.send_header("Content-Encoding", "gzip")
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
@@ -1031,6 +1034,9 @@ class ZYRAHandler(BaseHTTPRequestHandler):
         if self.path in ("/", "/index.html"):
             body = HTML.encode("utf-8")
             self.send_response(200)
+            if "gzip" in self.headers.get("Accept-Encoding", ""):
+                body = _zyra_gzip_html(body)
+                self.send_header("Content-Encoding", "gzip")
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
@@ -10286,7 +10292,7 @@ _Z97_UI = r"""
   else if(/friends|Amigos/i.test(key))open('net');
   else if(/alerts|notif/i.test(key))open('notes');
   else if(/chat|messages|SMS|Conversas/i.test(key))open('sms');
-  else if(/loops/i.test(key)){stop();say('Os Loops como Página ainda não estão prontos.')}
+  else if(/loops/i.test(key)){document.getElementById('z97')?.remove()}
   else if(b.matches('.createNav')||/openCreate|Criar|^\s*[+＋]/.test(key)){stop();window.z12.create()}
   else if(b.querySelector('.zyraMini')||b.matches('.zyraMini')||/Início|'home'|'feed'/.test(key))open('home');
   else document.getElementById('z97')?.remove();
@@ -10408,21 +10414,21 @@ HTML = HTML.replace('</body></html>', _Z99_UI + '</body></html>', 1)
 
 _Z100_UI = r"""
 <style id="zyra-v600">
-.z9a{display:flex;gap:18px;padding:8px 16px;align-items:center}
-.z9a button{background:none;border:0;color:inherit;padding:4px;line-height:0}
-.z9a button:last-child{margin-left:auto}
-.z9a svg{width:28px;height:28px;fill:none;stroke:currentColor;stroke-width:1.7}
-.z9a button.on svg{fill:#ff1f78;stroke:#ff1f78}
-#feed .z9h .postactions,#feed .z9h .zyra-side-rail,#feed .z9h .post-menu{display:none!important}
-#feed .z9h .post-menu.z9o{display:block!important;position:static!important}
+.z9bar{display:flex;gap:18px;padding:8px 16px;align-items:center}
+.z9bar button{background:none;border:0;color:inherit;padding:4px;line-height:0}
+.z9bar button:last-child{margin-left:auto}
+.z9bar svg{width:28px;height:28px;fill:none;stroke:currentColor;stroke-width:1.7}
+.z9bar button.on svg{fill:#ff1f78;stroke:#ff1f78}
+#feed .z9post .postactions,#feed .z9post .zyra-side-rail,#feed .z9post .post-menu{display:none!important}
+#feed .z9post .post-menu.z9o{display:block!important;position:static!important}
 </style>
 <script id="zyra-v600-js">
 (function(){
  const P=['<path d="M12 21L3.500 12.500C1.500 10.500 1.500 7 3.500 5s6-2 8.500 1.500C14.500 3 18.500 3 20.500 5s2 5.500 0 7.500z"/>','<path d="M7.500 19.500A9.500 9.500 0 1 0 4.500 16.500L3 21z"/>','<path d="M22 3L2 10.500l9 2.500 2.500 9zM11 13L22 3"/>','<path d="M5 3h14v18l-7-7-7 7z"/>','<path d="M11 5h2v2h-2zm0 6h2v2h-2zm0 6h2v2h-2z"/>'];
  const feed=document.getElementById('feed');if(!feed)return;
- function bars(){feed.querySelectorAll('article:not(.z95):not(.zyra-feed-loop):not(.z9h)').forEach(card=>{
+ function bars(){feed.querySelectorAll('article:not(.z95):not(.zyra-feed-loop):not(.z9post)').forEach(card=>{
   const save=card.querySelector('[onclick^="saveSocialPost("]'),id=Number(save?.getAttribute('onclick').match(/\d+/)?.[0]);if(!id)return;
-  card.classList.add('z9h');const bar=document.createElement('div');bar.className='z9a';
+  card.classList.add('z9post');const bar=document.createElement('div');bar.className='z9bar';
   const old=card.querySelector('[onclick^="likePost("]');
   const add=(i,label,fn)=>{const b=document.createElement('button');b.type='button';b.setAttribute('aria-label',label);b.innerHTML='<svg viewBox="0 0 24 24">'+P[i]+'</svg>';b.onclick=()=>fn(b);bar.append(b);return b};
   const like=add(0,'Gostar',b=>{b.classList.toggle('on');window.likePost?.(id,document.createElement('button'))});
@@ -11529,7 +11535,7 @@ _Z20_UI = r"""
    else if(/badge/i.test(e.id+e.className)&&parseInt(e.textContent.replace('+',''))>15)e.textContent='+15';
   });
  }
- setInterval(paint,1000);setInterval(count,15000);setTimeout(count,1500);
+ setInterval(paint,2500);setInterval(count,15000);setTimeout(count,1500);
 })();
 </script>
 """
@@ -11538,31 +11544,21 @@ HTML = HTML.replace('</body></html>', _Z20_UI + '</body></html>', 1)
 # Ecrã de publicação e botões das publicações
 _Z21_UI = r"""
 <style>
+#feed .post.z9post{padding:0!important}
+#feed .post.z9post .zyra-engagement{display:none!important}
+#feed .post.z9post .posthead{position:static!important;display:flex!important;align-items:center;justify-content:space-between;padding:12px!important;margin:0!important;background:none!important}
+#feed .post.z9post .post-menu-trigger{position:static!important;margin-left:auto}
+#feed .post.z9post .posttext{position:static!important;margin:0!important;padding:0 14px 12px!important;background:none!important}
 #z12c:has(textarea) textarea{display:block;width:100%!important;min-height:130px;margin:14px 0}
 #z12c:has(textarea)>button{display:block;width:100%!important;min-height:130px;margin:0 0 12px!important;border:2px dashed #8b20ff!important;border-radius:18px!important;background:#130a1d!important;color:#e9c8ff!important}
-.z21row{position:static!important;transform:none!important;inset:auto!important;width:100%!important;height:auto!important;display:flex!important;flex-direction:row!important;justify-content:space-around;align-items:center;gap:8px;margin:0!important;padding:8px!important;border:0!important;border-top:1px solid #33184a!important;border-radius:0!important;background:none!important;box-shadow:none!important}
-.z21row::before,.z21row::after{display:none!important}
-.z21card{min-height:0!important;height:auto!important;padding-bottom:0!important}
 </style>
-<script>
-(()=>{
- function fix(){
-  document.querySelectorAll('article.post,.post').forEach(card=>{
-   if(card.closest('#loops')||card.matches('.zyra-feed-loop'))return;
-   card.querySelectorAll('button').forEach(b=>{
-    if(b.closest('.post-menu,.z21row,.zyra-reaction-picker,.posthead'))return;
-    for(let n=b.parentElement;n&&n!==card;n=n.parentElement){
-     if(getComputedStyle(n).position==='absolute'&&n.querySelectorAll('button').length>1){n.classList.add('z21row');card.classList.add('z21card');break}
-    }
-   });
-  });
- }
- let t;new MutationObserver(()=>{clearTimeout(t);t=setTimeout(fix,150)}).observe(document.body,{childList:true,subtree:true});
- fix();
-})();
-</script>
 """
 HTML = HTML.replace('</body></html>', _Z21_UI + '</body></html>', 1)
+
+_ZYRA_GZ = {}
+def _zyra_gzip_html(body):
+    if "html" not in _ZYRA_GZ: _ZYRA_GZ["html"] = __import__("gzip").compress(body, 6)
+    return _ZYRA_GZ["html"]
 
 if __name__ == "__main__":
     init_db()
