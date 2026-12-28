@@ -11403,6 +11403,25 @@ _Z18_UI = r"""
 """
 HTML = HTML.replace('</body></html>', _Z18_UI + '</body></html>', 1)
 
+# Ajustes visuais: menu Criar, barra de SMS, publicações e selo de versão
+_Z19_UI = """
+<style>
+#z12c{display:grid!important;grid-template-columns:1fr 1fr;align-content:start;gap:12px}
+#z12c>header{grid-column:1/-1}
+#z12c>button{width:100%!important;min-width:0;margin:0!important;box-sizing:border-box}
+:has(>input[placeholder="Mensagem…"]){display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+:has(>input[placeholder="Mensagem…"])>:not(input):not(input+button){flex-basis:100%}
+input[placeholder="Mensagem…"]{flex:1 1 0!important;width:auto!important;min-width:0;height:48px;margin:0!important;padding:0 18px!important;border-radius:26px!important;border:1px solid #6b2a99!important;background:#21162b!important;color:#fff!important}
+input[placeholder="Mensagem…"]:focus{outline:0;border:2px solid #d566ff!important}
+input[placeholder="Mensagem…"]+button{flex:0 0 48px!important;width:48px!important;height:48px!important;min-height:48px!important;margin:0!important;padding:0!important;border:0!important;border-radius:50%!important;background:linear-gradient(135deg,#8b20ff,#ed35c7)!important;font-size:0!important}
+input[placeholder="Mensagem…"]+button::after{content:"➤";color:#fff;font-size:22px}
+#feed .post:not(.zyra-feed-loop){min-height:0!important;height:auto!important}
+#feed .post:not(.zyra-feed-loop) .zyra-side-rail{position:static!important;transform:none!important;width:100%!important;display:flex!important;flex-direction:row!important;justify-content:space-around;background:none!important;border:0!important;border-radius:0!important}
+#dbStatus{pointer-events:none;opacity:.4}
+</style>
+"""
+HTML = HTML.replace('</body></html>', _Z19_UI + '</body></html>', 1)
+
 if __name__ == "__main__":
     init_db()
     print("\\nZYRA V5.23.93 iniciada!")
