@@ -10204,28 +10204,49 @@ _Z97_UI = r"""
   if(!active)act(top,'back','Voltar',()=>s.remove());
   top.append(el('b','',active?'A usar como Página':'Página'));
   if(p.mine){act(top,'edit','Editar',()=>form(id));act(top,'swap',active?'Meu perfil':'Usar Página',()=>{if(active){mem('z101','0');home();say('Voltaste ao teu perfil.')}else{mem('z101',String(id));return view(id)}})}
+  const panel=active&&(!tab||['home','net','sms','notes'].includes(tab));
+  if(panel&&!busy){busy=true;try{const h=document.getElementById('feed')?.closest('.screen')?.id;if(h&&goOld)goOld(h)}finally{busy=false}}
   dress(active?p:null,s);
-  if(active&&(!tab||['home','net','sms','notes'].includes(tab))){
+  const face=(cls)=>{const f=el('div',cls,p.avatar?'':p.name[0]);if(p.avatar)f.style.backgroundImage='url("'+p.avatar+'")';return f};
+  const pick=(fn)=>{const f=el('input');f.type='file';f.accept='image/*';f.onchange=async()=>{if(f.files[0])try{await fn(await shrink(f.files[0]))}catch(e){say(e.message)}};f.click()};
+  let story=null;try{const d=await socialRequest('/api/social/stories');story=(d.stories||d.items||[]).find(x=>Number(x.page_id)===p.id)||null}catch(e){}
+  const showStory=()=>{const v=el('div','z9v');if(story.media_data){const m=el('img');m.src=story.media_data;v.append(m)}v.append(el('p','',story.body||''));v.onclick=()=>v.remove();document.body.append(v)};
+  if(panel){
    s.replaceChildren();const k=tab||'home',box=el('div');
-   if(k!=='home')s.append(el('h2','',{net:'Seguidores e a seguir',sms:'SMS',notes:'Notificações'}[k]));s.append(box);
-   if(k==='home'){const row=el('div','z8who'),face=el('div','z8f',p.avatar?'':p.name[0]);if(p.avatar)face.style.backgroundImage='url("'+p.avatar+'")';row.append(face,el('b','',p.name));box.append(row);const list=el('div');box.append(list);await window.zyraPageFeed101(list,{...p,home:1},as)}
-   else if(k==='net')await network(box,id);else await window.zyraPageInbox(box,p,k);
-   return}
-  const color=p.color||'#8b10ff',cv=el('div','cv'),av=el('div','av',p.avatar?'':p.name[0]);
-  if(p.cover)cv.style.backgroundImage='url("'+p.cover+'")';if(p.avatar)av.style.backgroundImage='url("'+p.avatar+'")';av.style.backgroundColor=color;
-  const head=el('div',p.layout==='left'?'':'c');head.append(el('h2','',p.name),el('div','',p.category+' · '+p.followers+' seguidores'));
-  if(!p.mine)followBtn(head,id,p.following);s.append(cv,av,head);
-  const tabs=el('div','z5tabs'),box=el('div');s.append(tabs,box);const all={};
+   if(k!=='home'){s.append(el('h2','',{net:'Seguidores e a seguir',sms:'SMS',notes:'Notificações'}[k]),box);if(k==='net')await network(box,id);else await window.zyraPageInbox(box,p,k);return}
+   const comp=el('div','z9c'),me=face('z9f'+(story?' ring':'')),pill=el('button','z9p','O que queres partilhar hoje?'),pic=el('button','z9b');me.onclick=()=>view(id,'feed');pic.append(svg('cal'));pic.firstChild.innerHTML='<svg viewBox="0 0 24 24"><path d="M4 4h16v16H4zM4 17l5-5 4 4 3-3 4 4M15 9h.1"/></svg>';
+   comp.append(me,pill,pic);const write=el('div'),tile=el('button','z9s'),list=el('div');tile.type='button';tile.append(el('i','','+'),el('span','','Adicionar história'));
+   if(story&&story.media_data)tile.style.backgroundImage='url("'+story.media_data+'")';
+   tile.onclick=()=>story?showStory():pick(async image=>{await socialRequest('/api/social/stories/create','POST',{page_id:p.id,text:'',media:image,media_type:'image'});say('História publicada.');await view(id,'home')});
+   let image='';const t=el('textarea'),prev=el('img');t.placeholder='Publicar como '+p.name+'…';prev.style.maxWidth='100%';write.hidden=true;write.append(t,prev);
+   btn(write,'Publicar',async()=>{await socialRequest('/api/social/pages/feed','POST',{action:'publish',page_id:p.id,body:t.value,image,as});await view(id,'home')});
+   pill.onclick=()=>{write.hidden=false;t.focus()};pic.onclick=()=>pick(x=>{image=prev.src=x;write.hidden=false});
+   s.append(comp,write,tile,list);await window.zyraPageFeed101(list,{...p,home:1,bare:1},as);return}
+  const n=new Intl.NumberFormat('pt-BR',{notation:'compact',maximumFractionDigits:1}).format(p.followers);
+  const cv=el('div','z9cv'),head=el('div','z9h'),av=face('z9a'+(story?' ring':'')),who=el('div');
+  if(p.cover)cv.style.backgroundImage='url("'+p.cover+'")';if(story)av.onclick=showStory;
+  const change=async(key,x)=>{const d={page_id:id,[key]:x};fields.forEach(([k])=>d[k]=p[k]||'');d.color=p.color||'';d.layout=p.layout||'';await api('/api/social/pages/full','POST',d);await view(id,'feed')};
+  const wrap=el('div','z9w');wrap.append(av);if(p.mine){const c=el('button','z9cam');c.type='button';c.append(svg('edit'));c.firstChild.innerHTML='<svg viewBox="0 0 24 24"><path d="M3 8h4l2-3h6l2 3h4v11H3zM12 10a3 3 0 1 0 .1 0"/></svg>';c.onclick=()=>pick(x=>change('avatar',x));wrap.append(c)}
+  who.append(el('h2','',p.name),el('div','','Categoria: '+p.category+' · '+n+' seguidores'));head.append(wrap,who);
+  const bio=el('p','z9bio',p.description||''),bar=el('div','z9act'),menu=el('div','z9m'),tabs=el('div','z9t'),box=el('div');menu.hidden=true;
+  const share=()=>{const t=p.name+' no ZYRA '+location.origin;return navigator.share?navigator.share({text:t}).catch(()=>{}):navigator.clipboard.writeText(t).then(()=>say('Copiado.'))};
+  if(p.mine)btn(bar,active?'Meu perfil':'Usar Página',async()=>{if(active){mem('z101','0');home();document.getElementById('z97')?.remove();dress(null)}else{mem('z101',String(id));await view(id)}});
+  else{let on=p.following;btn(bar,on?'A seguir':'+ Seguir Página',async b=>{await api('/api/social/pages/'+(on?'unfollow':'follow'),'POST',{page_id:id});on=!on;b.textContent=on?'A seguir':'+ Seguir Página'})}
+  btn(bar,'↪ Compartilhar',share);btn(bar,'⋯',()=>{menu.hidden=!menu.hidden});
+  const panelIn=async fn=>{menu.hidden=true;box.replaceChildren();const d=el('div');box.append(d);await fn(d)};
+  if(p.mine){btn(menu,'Editar Página',()=>form(id));btn(menu,'Mudar capa',()=>pick(x=>change('cover',x)));btn(menu,'SMS',()=>panelIn(d=>window.zyraPageInbox(d,p,'sms')));btn(menu,'Notificações',()=>panelIn(d=>window.zyraPageInbox(d,p,'notes')))}
+  else btn(menu,'Enviar SMS',()=>panelIn(d=>window.zyraPageInbox(d,p,'sms')));
+  btn(menu,'Críticas e classificação',()=>panelIn(d=>reviews(d,id)));if(!active)btn(menu,'Fechar Página',()=>s.remove());
+  if(active)top.remove();else while(top.children.length>2)top.lastChild.remove();
+  s.append(cv,head,bio,bar,menu,tabs,box);const all={};
   const open=async k=>{for(const t in all)all[t].classList.toggle('on',t===k);box.replaceChildren();const part=el('div');box.append(part);
-   if(k==='feed')await window.zyraPageFeed101(part,p,as);
-   if(k==='about'){part.append(el('p','',p.description));[['phone','phone'],['mail','email'],['pin','location'],['clock','hours'],['cal','since'],['link','site']].forEach(([i,f])=>{if(!p[f])return;const r=el('div','z5row');r.append(svg(i));
-     if(f==='site'&&/^https?:\/\//i.test(p[f])){const a=el('a','',p[f]);a.href=p[f];a.target='_blank';a.rel='noopener';r.append(a)}else r.append(el('span','',p[f]));part.append(r)})}
-   if(k==='sms'||k==='notes')await window.zyraPageInbox(part,p,k);
-   if(k==='stars')await reviews(part,id);
+   if(k==='all'||k==='posts'||k==='photos')await window.zyraPageFeed101(part,{...p,bare:1,photos:k==='photos'},as);
+   if(k==='loops'){const l=((await socialRequest('/api/social/loops/feed')).loops||[]).filter(x=>Number(x.page_id)===p.id);l.forEach(x=>{const v=el('video','z9vid');v.src=x.video_data;v.controls=true;v.playsInline=true;part.append(el('p','',x.caption||''),v)});if(!l.length)part.append(el('p','','Ainda não há Loops.'))}
+   if(k==='about'){[['phone','phone'],['mail','email'],['pin','location'],['clock','hours'],['cal','since'],['link','site']].forEach(([i,f])=>{if(!p[f])return;const r=el('div','z5row');r.append(svg(i));
+     if(f==='site'&&/^https?:\/\//i.test(p[f])){const a=el('a','',p[f]);a.href=p[f];a.target='_blank';a.rel='noopener';r.append(a)}else r.append(el('span','',p[f]));part.append(r)});if(!part.children.length)part.append(el('p','','Sem informações.'))}
   };
-  [['feed','feed','Feed'],['about','info','Sobre'],['sms','chat','SMS'],['notes','bell','Avisos'],['stars','star','Críticas']].forEach(([k,i,l])=>{if(k==='notes'&&!p.mine)return;all[k]=act(tabs,i,l,()=>open(k))});
-  if(p.mine)socialRequest('/api/social/pages/inbox?page_id='+id).then(d=>{if(d.unread_msgs)all.sms.dataset.n=d.unread_msgs;if(d.unread_notes)all.notes.dataset.n=d.unread_notes}).catch(()=>{});
-  await open(tab||'feed');
+  [['all','Tudo'],['posts','Publicações'],['photos','Fotos'],['loops','Loops'],['about','Sobre']].forEach(([k,l])=>{const b=el('button','',l);b.type='button';b.onclick=()=>open(k).catch(e=>say(e.message));tabs.append(b);all[k]=b});
+  await open('all');
  }
  // a versão antiga das Páginas passa a abrir só a nova
  const idOf=x=>Number(x&&typeof x==='object'?(x.id||x.page_id):x)||0;
@@ -10238,18 +10259,18 @@ _Z97_UI = r"""
  window.addEventListener('click',e=>{const o=e.target.closest?.('[data-identity-id]');if(!o)return;e.stopImmediatePropagation();e.preventDefault();
   let n=o;while(n.parentElement&&n.parentElement!==document.body)n=n.parentElement;if(n.id!=='zyraApp')n.remove();use(Number(o.dataset.identityId)||0).catch(x=>say(x.message))},true);
  // como Página: a barra e os ícones continuam e passam a agir pela Página
- const saved=new Map();
+ const saved=new Map();let busy=false;
  const profileBtn=()=>[...document.querySelectorAll('nav.bottom button')].find(b=>b.dataset.z7||/Perfil/.test(b.textContent));
  function dress(p,s){
   saved.forEach((html,b)=>b.innerHTML=html);saved.clear();if(!p)return;
-  const top=document.querySelector('#zyraApp .top')||document.querySelector('.top');
-  s.classList.add('z7');s.style.top=(top?Math.max(0,top.getBoundingClientRect().bottom):0)+'px';
+  const top=[...document.querySelectorAll('.top,.tabs')].filter(x=>x.getBoundingClientRect().height);
+  s.classList.add('z7');s.style.top=Math.max(0,...top.map(x=>x.getBoundingClientRect().bottom))+'px';
   const b=profileBtn();if(b){saved.set(b,b.innerHTML);b.dataset.z7='1';const f=el('i','z7f',p.avatar?'':p.name[0]);if(p.avatar)f.style.backgroundImage='url("'+p.avatar+'")';b.replaceChildren(f,el('span','z7n',p.name.split(' ')[0]))}
  }
  // qualquer ida ao início, como Página, abre o início da Página
  const goOld=window.go;if(goOld)window.go=function(n){const r=goOld.apply(this,arguments),id=Number(mem('z101'));if(id&&n===document.getElementById('feed')?.closest('.screen')?.id)view(id,'home').catch(()=>{});return r};
  window.addEventListener('click',e=>{
-  const id=Number(mem('z101')),b=e.target.closest?.('nav.bottom button,.top button,.top [onclick]');if(!id||!b)return;
+  const id=Number(mem('z101')),b=e.target.closest?.('nav.bottom button,.top button,.top [onclick],.tabs button');if(!id||!b)return;
   const key=(b.getAttribute('onclick')||'')+' '+b.textContent+' '+(b.getAttribute('aria-label')||'')+' '+(b.title||'');
   const stop=()=>{e.stopImmediatePropagation();e.preventDefault()},open=t=>{stop();view(id,t).catch(x=>say(x.message))};
   if(b===profileBtn())open('feed');
@@ -10585,18 +10606,18 @@ _Z103_UI = r"""
  const mem=v=>{try{if(v===undefined)return localStorage.getItem('z5f')||'';localStorage.setItem('z5f',v)}catch(e){return ''}};
  window.zyraPageFeed101=async function(s,p,as){
   const list=el('div');
-  if(p.mine&&as){const t=el('textarea'),f=el('input');t.placeholder='Publicar como '+p.name+'…';f.type='file';f.accept='image/*';s.append(t,f);
+  if(p.mine&&as&&!p.bare){const t=el('textarea'),f=el('input');t.placeholder='Publicar como '+p.name+'…';f.type='file';f.accept='image/*';s.append(t,f);
    btn(s,'Publicar',async()=>{const x=f.files[0];if(x&&x.size>2e6)return say('Escolhe uma foto até 2 MB.');const image=x?await new Promise(ok=>{const r=new FileReader();r.onload=()=>ok(r.result);r.readAsDataURL(x)}):'';await send({action:'publish',page_id:p.id,body:t.value,image});t.value='';f.value=''});
-   if(!p.home){const pref=btn(s,'',()=>{mem(mem()==='all'?'':'all');return load()});pref.dataset.pref='1'}}
+   if(!p.home&&!p.bare){const pref=btn(s,'',()=>{mem(mem()==='all'?'':'all');return load()});pref.dataset.pref='1'}}
   const send=async d=>{await socialRequest(U,'POST',{...d,as});await load()};
   async function load(){const all=!p.home&&as&&mem()==='all',pref=s.querySelector('[data-pref]');if(pref)pref.textContent=all?'A ver: todas as Páginas':'A ver: só a minha Página';
    const r=await socialRequest(U+'?id='+(all?0:p.id)+'&as='+as+(p.home?'&home=1':''));
-   list.replaceChildren(...r.posts.map(x=>{const c=el('div','z1p'),bar=el('div');c.append(el('b','',x.name),el('p','',x.body));if(x.image){const m=el('img');m.src=x.image;c.append(m)}c.append(bar);
+   list.replaceChildren(...r.posts.filter(x=>!p.photos||x.image).map(x=>{const c=el('div','z1p'),bar=el('div'),ph=el('i','z9pf',x.avatar?'':x.name[0]);if(x.avatar)ph.style.backgroundImage='url("'+x.avatar+'")';c.append(ph,el('b','',x.name),el('p','',x.body));if(x.image){const m=el('img');m.src=x.image;c.append(m)}c.append(bar);
     btn(bar,(x.liked?'♥ ':'♡ ')+x.likes,()=>send({action:'like',post_id:x.id}));
     btn(bar,'➤ '+x.shares,async()=>{const t=x.name+': '+x.body+' '+location.origin;if(navigator.share)await navigator.share({text:t});else await navigator.clipboard.writeText(t);await send({action:'share',post_id:x.id})});
     if(x.mine&&as)btn(bar,'Apagar',()=>{btn(bar,'Confirmar apagar',()=>send({action:'delete',post_id:x.id}))});
     x.comments.forEach(m=>c.append(el('p','',m.name+': '+m.body)));const n=el('input');n.placeholder='Comentar…';c.append(n);btn(c,'Enviar',()=>n.value.trim()&&send({action:'comment',post_id:x.id,body:n.value}));return c}));
-   if(!r.posts.length)list.append(el('p','','Ainda não há publicações.'))}
+   if(!list.children.length)list.append(el('p','z1p','Ainda não há publicações.'))}
   s.append(list);await load();
  };
  window.zyraPageInbox=async function(box,p,k){
@@ -10611,6 +10632,21 @@ _Z103_UI = r"""
 })();
 </script>
 <style id="zyra-v605">
+.z9c{display:flex;gap:10px;align-items:center;background:#170f20;border:1px solid #6b2a9966;border-radius:20px;padding:12px}.z9f{flex:0 0 46px;height:46px;border-radius:50%;background:#8b10ff center/cover;display:grid;place-items:center}
+html body #z97 .z9p{flex:1;height:48px;border-radius:30px;border:1px solid #8b20ff88;background:#241333;color:#aa9fb5;text-align:left;padding:0 16px}
+.z9b{flex:0 0 48px;height:48px;border:0;border-radius:14px;background:linear-gradient(135deg,#8b10ff,#e016dc)}.z9b svg{margin:auto}
+.z9s{display:flex;flex-direction:column;justify-content:space-between;width:125px;height:185px;margin:14px 0;padding:12px;border:2px solid #9b20ff;border-radius:18px;background:#170f20 center/cover;color:#fff;text-align:left;font-weight:700}
+.z9s i{width:40px;height:40px;border-radius:50%;background:linear-gradient(135deg,#8b10ff,#e016dc);display:grid;place-items:center;font:28px sans-serif}
+.z9cv{height:170px;margin:-14px -14px 0;background:linear-gradient(120deg,#35064f,#8b20ff) center/cover}
+.z9h{display:flex;gap:12px;align-items:flex-end;margin-top:-45px}.z9h h2{margin:0;font-size:21px}.z9h>div:last-child{font-size:13px}.z9w{position:relative}
+.z9a{width:108px;height:108px;border-radius:50%;background:#170f20 center/cover;border:3px solid #09060d;display:grid;place-items:center;font:700 40px sans-serif}
+.ring{box-shadow:0 0 0 3px #c000ff,0 0 14px #9b00ff}
+.z9cam{position:absolute;right:0;bottom:0;border:0;border-radius:50%;padding:7px;background:#9b00ff}
+.z9act{display:flex;gap:8px}.z9act button{flex:1;margin:0!important;border-radius:14px!important;padding:11px 8px!important}.z9act button:last-child{flex:0 0 52px}.z9act button{font-size:13px!important;white-space:nowrap}.z9act button+button{background:#170f20!important;border:1px solid #8b20ff!important}
+.z9t{display:flex;gap:8px;overflow-x:auto;margin:14px 0}.z9t button{white-space:nowrap;border:1px solid #6b2a99;border-radius:20px;background:#170f20;color:#fff;padding:10px 16px}.z9t button.on{background:linear-gradient(135deg,#8b10ff,#e016dc)}
+.z9pf{float:left;width:42px;height:42px;margin-right:10px;border-radius:50%;background:#8b10ff center/cover;display:grid;place-items:center;border:2px solid #9b00ff;font-style:normal}
+.z9vid{width:100%;max-height:70vh;border-radius:14px}
+.z9v{position:fixed;inset:0;z-index:7000;background:#000;color:#fff;display:flex;flex-direction:column;justify-content:center;text-align:center}.z9v img{max-height:80vh;object-fit:contain}
 .z8who{display:flex;gap:10px;align-items:center;margin-bottom:8px}.z8f{width:46px;height:46px;border-radius:50%;background:#8b10ff center/cover;display:grid;place-items:center;font-weight:700}
 #z97.z7{z-index:10;padding-bottom:130px}
 html body nav.bottom .z7n{font-size:11px!important;line-height:14px!important}
