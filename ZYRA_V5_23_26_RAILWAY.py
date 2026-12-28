@@ -10619,11 +10619,7 @@ _Z103_UI = r"""
   const send=async d=>{await socialRequest(U,'POST',{...d,as});await load()};
   async function load(){const all=!p.home&&as&&mem()==='all',pref=s.querySelector('[data-pref]');if(pref)pref.textContent=all?'A ver: todas as Páginas':'A ver: só a minha Página';
    const r=await socialRequest(U+'?id='+(all?0:p.id)+'&as='+as+(p.home?'&home=1':''));
-   list.replaceChildren(...r.posts.filter(x=>!p.photos||x.image).map(x=>{const c=el('div','z1p'),bar=el('div'),ph=el('i','z9pf',x.avatar?'':x.name[0]);if(x.avatar)ph.style.backgroundImage='url("'+x.avatar+'")';c.append(ph,el('b','',x.name),el('p','',x.body));if(x.image){const m=el('img');m.src=x.image;c.append(m)}c.append(bar);
-    btn(bar,(x.liked?'♥ ':'♡ ')+x.likes,()=>send({action:'like',post_id:x.id}));
-    btn(bar,'➤ '+x.shares,async()=>{const t=x.name+': '+x.body+' '+location.origin;if(navigator.share)await navigator.share({text:t});else await navigator.clipboard.writeText(t);await send({action:'share',post_id:x.id})});
-    if(x.mine&&as)btn(bar,'Apagar',()=>{btn(bar,'Confirmar apagar',()=>send({action:'delete',post_id:x.id}))});
-    x.comments.forEach(m=>c.append(el('p','',m.name+': '+m.body)));const n=el('input');n.placeholder='Comentar…';c.append(n);btn(c,'Enviar',()=>n.value.trim()&&send({action:'comment',post_id:x.id,body:n.value}));return c}));
+   list.replaceChildren(...r.posts.filter(x=>!p.photos||x.image).map(x=>window.z15.card(x,{as,reload:load})));
    if(!list.children.length)list.append(el('p','z1p','Ainda não há publicações.'))}
   s.append(list);await load();
  };
@@ -10634,7 +10630,7 @@ _Z103_UI = r"""
   if(!d.owner)return talk(0,d.messages);
   const ids=[...new Set(d.messages.map(m=>m.user_id))];ids.forEach(u=>{const a=d.messages.filter(m=>m.user_id===u);box.append(el('h4','',a[0].name));talk(u,a)});if(!ids.length)box.append(el('p','','Ainda não há mensagens.'));
  };
- async function count(){try{const n=(await socialRequest('/api/social/unread')).count;document.querySelectorAll('[onclick*="alerts"]').forEach(b=>{b.classList.add('z2b');n?b.dataset.n=n:delete b.dataset.n})}catch(e){}}
+ async function count(){try{const n=(await socialRequest('/api/social/unread')).count;document.querySelectorAll('[onclick*="alerts"]').forEach(b=>{b.classList.add('z2b');n?b.dataset.n=n>15?'+15':n:delete b.dataset.n})}catch(e){}}
  setInterval(()=>{if(!document.hidden)count()},30000);setTimeout(count,2000);
 })();
 </script>
@@ -11102,139 +11098,230 @@ _Z12_UI = r"""
   e.stopImmediatePropagation();e.preventDefault();plus?create():compose(null,null,!!e.target.closest('.photoBtn'));
  },true);
  const feed=document.getElementById('feed');let items=null,at=0,busy=false;
- function card(x){const c=el('div','z12p'),title=el('b','',x.name+' ');if(x.fav)title.append(el('i','','★ Favorita'));title.onclick=()=>window.openZYRAPage530(x.page_id);c.append(title,el('p','',x.body));
-  if(x.image){const m=el('img');m.src=x.image;c.append(m)}
-  const again=async d=>{await api(F,'POST',{post_id:x.id,...d});at=0;feed.querySelectorAll('.z12p').forEach(n=>n.remove());await mix()};
-  btn(c,(x.liked?'♥ ':'♡ ')+x.likes,()=>again({action:'like'}));x.comments.forEach(m=>c.append(el('p','',m.name+': '+m.body)));
-  const i=el('input');i.placeholder='Comentar…';i.onkeydown=e=>{if(e.key==='Enter'&&i.value.trim())again({action:'comment',body:i.value})};c.append(i);btn(c,'Enviar',()=>i.value.trim()&&again({action:'comment',body:i.value}));return c}
+ const card=x=>window.z15.card(x,{as:0});
  async function mix(){
-  if(!feed||busy||feed.querySelector('.z12p'))return;busy=true;
+  if(!feed||busy||feed.querySelector('.z15'))return;busy=true;
   try{if(!items||Date.now()-at>60000){items=(await api('/api/social/pages/myfeed')).posts||[];at=Date.now()}
-   if(items.length&&!feed.querySelector('.z12p')){feed.querySelector('.empty')?.remove();feed.prepend(...items.map(card))}}catch(e){items=null}busy=false}
+   if(items.length&&!feed.querySelector('.z15')){feed.querySelector('.empty')?.remove();feed.prepend(...items.map(card))}}catch(e){items=null}busy=false}
  if(feed){new MutationObserver(mix).observe(feed,{childList:true});setTimeout(mix,1200)}
- const set=document.getElementById('settings');
- if(set){const c=el('div','card');c.append(el('b','','Páginas bloqueadas'));const list=el('div');
-  btn(c,'Ver bloqueadas',async()=>{const l=(await api('/api/social/pages/blocked')).blocked;list.replaceChildren();if(!l.length)list.append(el('p','','Não bloqueaste nenhuma Página.'));
-   l.forEach(p=>{const r=el('p','',p.name+' ');btn(r,'Desbloquear',async()=>{await api('/api/social/pages/prefs','POST',{page_id:p.id,blocked:false});r.remove();items=null;say('Desbloqueada.')});list.append(r)})});
-  c.append(list);set.append(c)}
- const admin=document.getElementById('zyraAdminEntry');
- if(admin){const list=el('div');const show=l=>{list.replaceChildren();if(!l.length)list.append(el('p','','Sem denúncias pendentes.'));
+
+ // as denúncias ficam dentro do Painel de Administração
+ const stats=document.getElementById('stats');
+ if(stats){const sec=el('div','card'),list=el('div');sec.hidden=true;sec.append(el('b','','Denúncias de Páginas'),list);stats.append(sec);
+  const show=l=>{list.replaceChildren();if(!l.length)list.append(el('p','','Sem denúncias pendentes.'));
    l.forEach(r=>{const c=el('div','z12p');c.append(el('b','',r.page),el('p','',r.who+': '+r.report+(r.privacy!=='public'?' · suspensa':'')));
     const act=action=>api('/api/social/pages/reports','POST',{page_id:r.page_id,user_id:r.user_id,action}).then(d=>show(d.reports));
     btn(c,'Arquivar',()=>act('arquivar'));btn(c,'Suspender Página',b=>{b.remove();btn(c,'Confirmar suspensão',()=>act('suspender'))});list.append(c)})};
-  btn(admin,'Denúncias de Páginas',async()=>show((await api('/api/social/pages/reports')).reports));admin.append(list)}
+  const load=()=>api('/api/social/pages/reports').then(d=>{sec.hidden=false;show(d.reports)}).catch(()=>{sec.hidden=true});
+  new MutationObserver(()=>{const on=stats.classList.contains('active');if(on&&!sec.dataset.on)load();sec.dataset.on=on?'1':''}).observe(stats,{attributes:true,attributeFilter:['class']})}
 })();
 </script>
 """
 HTML = HTML.replace('</body></html>', _Z12_UI + '</body></html>', 1)
 
-_Z13_PREV_GET, _Z13_PREV_POST = ZYRAHandler.do_GET, ZYRAHandler.do_POST
-def _z13_route(self, post):
-    path, _, query = self.path.partition('?')
-    if path != '/api/social/creator': return (_Z13_PREV_POST if post else _Z13_PREV_GET)(self)
+_Z14_PREV_GET = ZYRAHandler.do_GET
+def _z14_get(self):
+    if self.path.split('?')[0] != '/api/social/pro': return _Z14_PREV_GET(self)
     user = self.current_user()
-    if not user or not _zyra_admin_allowed(user): self.send_json(403, {'error': 'Só o proprietário do app.'}); return
-    from urllib.parse import parse_qs
-    try:
-        data = self.read_json() if post else {k: v[0] for k, v in parse_qs(query).items()}
-        with connect_db() as db:
-            db.execute('CREATE TABLE IF NOT EXISTS z13_log(id INTEGER PRIMARY KEY AUTOINCREMENT, action TEXT, created REAL)')
-            def rows(sql, args=()):
-                # uma tabela que ainda não existe conta como vazia
-                try: return [dict(r) for r in db.execute(sql, args).fetchall()]
-                except sqlite3.OperationalError: return []
-            def count(table, where=''):
-                r = rows('SELECT COUNT(*) AS n FROM %s %s' % (table, where)); return r[0]['n'] if r else 0
-            if post:
-                act = data.get('action'); ref = int(data.get('id') or 0)
-                if act in ('suspender', 'reativar'):
-                    db.execute('UPDATE zyra_pages SET privacy=? WHERE id=?', ('private' if act == 'suspender' else 'public', ref))
-                elif act == 'apagar_publicacao':
-                    db.execute('DELETE FROM z101_posts WHERE id=?', (ref,)); db.execute('DELETE FROM z101_acts WHERE post_id=?', (ref,))
-                elif act == 'apagar_loop': db.execute('DELETE FROM social_loops WHERE id=?', (ref,))
-                elif act == 'arquivar': db.execute('UPDATE z11_prefs SET report=NULL WHERE page_id=? AND user_id=?', (ref, int(data['user_id'])))
-                elif act == 'aviso':
-                    text = str(data.get('body', '')).strip()[:300]
-                    if len(text) < 3: self.send_json(400, {'error': 'Escreve o aviso.'}); return
-                    for u in db.execute('SELECT id FROM auth_users').fetchall():
-                        db.execute("INSERT INTO notifications(user_id,actor_id,kind,entity_id,body,created_at) VALUES(?,?,'aviso',0,?,?)", (u['id'], user['id'], 'Aviso ZYRA: ' + text, time.time()))
-                else: self.send_json(400, {'error': 'Ação inválida.'}); return
-                db.execute('INSERT INTO z13_log(action,created) VALUES(?,?)', (act + (' #%d' % ref if ref else ''), time.time()))
-                self.send_json(200, {'ok': True}); return
-            tab = data.get('tab', 'resumo'); like = '%' + data.get('q', '') + '%'
-            if tab == 'resumo':
-                now = time.time()
-                week = [count('z101_posts', 'WHERE created>=%f AND created<%f' % (now - (7 - i) * 86400, now - (6 - i) * 86400)) for i in range(7)]
-                out = {'stats': [['Utilizadores', count('auth_users')], ['Páginas', count('zyra_pages')], ['Páginas suspensas', count('zyra_pages', "WHERE privacy<>'public'")],
-                    ['Loops', count('social_loops')], ['Publicações de Páginas', count('z101_posts')], ['Seguidores de Páginas', count('zyra_page_follows')],
-                    ['Denúncias pendentes', count('z11_prefs', 'WHERE report IS NOT NULL')], ['Parcerias aceites', count('z10_partner', "WHERE status='aceite'")]], 'week': week}
-            elif tab == 'utilizadores':
-                out = {'items': rows('SELECT u.id,u.name,(SELECT COUNT(*) FROM zyra_pages p WHERE p.owner_id=u.id) AS pages,(SELECT COUNT(*) FROM social_loops l WHERE l.user_id=u.id) AS loops FROM auth_users u WHERE u.name LIKE ? ORDER BY u.id DESC LIMIT 50', (like,))}
-            elif tab == 'paginas':
-                out = {'items': rows('SELECT p.id,p.name,p.privacy,u.name AS owner,(SELECT COUNT(*) FROM zyra_page_follows f WHERE f.page_id=p.id) AS followers FROM zyra_pages p JOIN auth_users u ON u.id=p.owner_id WHERE p.name LIKE ? ORDER BY p.id DESC LIMIT 50', (like,))}
-            elif tab == 'conteudo':
-                out = {'loops': rows('SELECT l.id,l.caption,u.name FROM social_loops l JOIN auth_users u ON u.id=l.user_id WHERE u.name LIKE ? ORDER BY l.id DESC LIMIT 30', (like,)),
-                    'posts': rows('SELECT x.id,x.body,p.name FROM z101_posts x JOIN zyra_pages p ON p.id=x.page_id WHERE p.name LIKE ? ORDER BY x.id DESC LIMIT 30', (like,))}
-            elif tab == 'denuncias':
-                out = {'items': rows('SELECT f.page_id,f.user_id,f.report,p.name,p.privacy,u.name AS who FROM z11_prefs f JOIN zyra_pages p ON p.id=f.page_id JOIN auth_users u ON u.id=f.user_id WHERE f.report IS NOT NULL')}
-            else:
-                out = {'items': rows('SELECT action,created FROM z13_log ORDER BY id DESC LIMIT 60')}
-            self.send_json(200, out)
-    except (KeyError, ValueError, TypeError):
-        self.send_json(400, {'error': 'Pedido inválido.'})
-ZYRAHandler.do_GET = lambda self: _z13_route(self, False)
-ZYRAHandler.do_POST = lambda self: _z13_route(self, True)
+    if not user: self.send_json(401, {'error': 'Inicia sessão para continuar.'}); return
+    uid = user['id']; week = time.time() - 7 * 86400
+    with connect_db() as db:
+        def num(sql, args):
+            try: return db.execute(sql, args).fetchone()[0] or 0
+            except sqlite3.OperationalError: return 0
+        def rows(sql, args):
+            try: return [dict(r) for r in db.execute(sql, args).fetchall()]
+            except sqlite3.OperationalError: return []
+        items = []
+        for r in rows("SELECT id,caption,'user' AS kind FROM social_loops WHERE user_id=?", (uid,)) + rows("SELECT l.id,l.caption,'page' AS kind FROM zyra_page_loops l JOIN zyra_pages p ON p.id=l.page_id WHERE p.owner_id=?", (uid,)):
+            key = (r['kind'], r['id'])
+            r['likes'] = num('SELECT COUNT(*) FROM zyra_loop_reactions WHERE loop_kind=? AND loop_id=?', key)
+            r['comments'] = num('SELECT COUNT(*) FROM zyra_loop_comments WHERE loop_kind=? AND loop_id=?', key)
+            r['saves'] = num('SELECT COUNT(*) FROM zyra_loop_saves WHERE loop_kind=? AND loop_id=?', key)
+            r['shares'] = num('SELECT COUNT(*) FROM zyra_loop_shares WHERE loop_kind=? AND loop_id=?', key)
+            r['views'] = num('SELECT COUNT(*) FROM social_loop_views WHERE loop_id=?', (r['id'],)) if r['kind'] == 'user' else 0
+            r['new'] = num('SELECT COUNT(*) FROM zyra_loop_reactions WHERE loop_kind=? AND loop_id=? AND CAST(created_at AS REAL)>=?', key + (week,))
+            r['title'] = r['caption'] or 'Loop sem legenda'
+            items.append(r)
+        for r in rows('SELECT x.id,x.body,x.image,x.created,p.name FROM z101_posts x JOIN zyra_pages p ON p.id=x.page_id WHERE p.owner_id=?', (uid,)):
+            acts = {k: num('SELECT COUNT(*) FROM z101_acts WHERE post_id=? AND kind=?', (r['id'], k)) for k in ('like', 'comment', 'share')}
+            items.append({'kind': 'post', 'title': r['body'] or 'Foto', 'likes': acts['like'], 'comments': acts['comment'], 'shares': acts['share'], 'saves': 0, 'views': 0, 'new': 0})
+        pages = rows('SELECT p.id,p.name,p.description,p.avatar,p.cover,(SELECT COUNT(*) FROM zyra_page_follows f WHERE f.page_id=p.id) AS followers FROM zyra_pages p WHERE p.owner_id=?', (uid,))
+        for page in pages:
+            page['complete'] = bool(page.pop('avatar')) and bool(page.pop('cover')) and bool(page.pop('description'))
+            page['stars'] = num('SELECT COUNT(*) FROM zyra_page_reviews WHERE page_id=?', (page['id'],))
+            page['yes'] = num('SELECT COUNT(*) FROM zyra_page_reviews WHERE page_id=? AND stars>=4', (page['id'],))
+        last = num('SELECT MAX(created) FROM z101_posts WHERE page_id IN (SELECT id FROM zyra_pages WHERE owner_id=?)', (uid,))
+        followers = num('SELECT COUNT(*) FROM social_follows WHERE target_user_id=?', (uid,))
+    total = {k: sum(x[k] for x in items) for k in ('views', 'likes', 'comments', 'saves', 'shares', 'new')}
+    loops = [x for x in items if x['kind'] != 'post']
+    tips = []
+    if not loops: tips.append('Publica o teu primeiro Loop para começares a ter resultados.')
+    if loops and total['comments'] < len(loops): tips.append('Há poucos comentários: termina a legenda com uma pergunta.')
+    if loops and not total['shares']: tips.append('Ainda sem partilhas: experimenta vídeos curtos que as pessoas queiram enviar a amigos.')
+    for page in pages:
+        if not page['complete']: tips.append('Completa a Página %s com foto, capa e bio.' % page['name'])
+    if pages and (not last or time.time() - last > 3 * 86400): tips.append('A tua Página está há mais de 3 dias sem publicar.')
+    best = sorted(items, key=lambda x: x['likes'] + 2 * x['comments'] + 3 * x['shares'] + 2 * x['saves'], reverse=True)[:5]
+    self.send_json(200, {'total': total, 'contents': len(items), 'followers': followers, 'pages': pages, 'best': best, 'tips': tips or ['Bom trabalho: mantém o ritmo de publicação.']})
+ZYRAHandler.do_GET = _z14_get
 
-_Z13_UI = r"""
-<style id="zyra-v613">
-#z13{position:fixed;inset:0;z-index:6000;overflow:auto;background:radial-gradient(circle at 50% -10%,#2b0a4a,#07040b 55%);color:#fff;padding:12px 12px 40px}
-#z13 header{display:flex;gap:10px;align-items:center}#z13 header b{flex:1;font-size:19px}
-#z13 nav{display:flex;gap:8px;overflow-x:auto;margin:12px 0;position:static}
-#z13 nav button{white-space:nowrap;border:1px solid #6b2a99;border-radius:20px;background:#140a20;color:#fff;padding:9px 14px}
-#z13 nav button.on{background:linear-gradient(135deg,#8b10ff,#e016dc);box-shadow:0 0 14px #9b00ff}
-.z13g{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.z13k,.z13c{border:1px solid #8b20ff66;border-radius:18px;background:#130a1dcc;padding:12px}.z13c{margin-bottom:10px;overflow-wrap:anywhere}
-.z13k b{display:block;font-size:28px;text-shadow:0 0 10px #9b00ff}.z13k span{font-size:12px;color:#c9b8da}
-.z13bars{display:flex;align-items:flex-end;gap:8px;height:120px}.z13bars i{flex:1;min-height:3px;border-radius:8px 8px 0 0;background:linear-gradient(#e016dc,#8b10ff);box-shadow:0 0 8px #9b00ff;font:11px sans-serif;text-align:center}
-#z13 input,#z13 textarea{width:100%;box-sizing:border-box;margin:0 0 10px;padding:11px;border-radius:14px;border:1px solid #6b2a99;background:#170f20;color:#fff}
+_Z14_UI = r"""
+<style id="zyra-v614">
+.z14g{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:10px 0}
+.z14k,.z14c{border:1px solid #8b20ff66;border-radius:16px;background:#130a1d;color:#fff;padding:12px}.z14c{margin-bottom:10px;overflow-wrap:anywhere}
+.z14k b{display:block;font-size:22px;text-shadow:0 0 9px #9b00ff}.z14k span{font-size:11px;color:#c9b8da}
+.z14c p{margin:6px 0 0;font-size:13px;color:#c9b8da}
 </style>
-<script id="zyra-v613-js">
+<script id="zyra-v614-js">
 (function(){
+ const sec=document.getElementById('professional');if(!sec)return;
  const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
- const say=t=>window.toast?.(t),U='/api/social/creator';
- const btn=(to,t,fn)=>{const b=el('button','z97b',t);b.type='button';b.onclick=()=>Promise.resolve(fn(b)).catch(e=>say(e.message));to.append(b);return b};
- function open(){
-  document.getElementById('z13')?.remove();const w=el('div'),h=el('header'),nav=el('nav'),body=el('div');w.id='z13';
-  btn(h,'✕',()=>w.remove());h.append(el('b','','Painel do Criador'));btn(h,'↻',()=>show(tab));w.append(h,nav,body);document.body.append(w);
-  let tab='resumo',q='',turn=0;const tabs={};
-  const act=async d=>{await socialRequest(U,'POST',d);say('Feito.');await show(tab)};
-  const sure=(to,t,d)=>btn(to,t,b=>{b.remove();btn(to,'Confirmar: '+t,()=>act(d))});
-  const card=(title,line)=>{const c=el('div','z13c');c.append(el('b','',title),el('p','',line));body.append(c);return c};
-  async function show(k){
-   tab=k;const mine=++turn;for(const n in tabs)tabs[n].classList.toggle('on',n===k);body.replaceChildren(el('p','','A carregar…'));
-   const d=await socialRequest(U+'?tab='+k+'&q='+encodeURIComponent(q));if(mine!==turn)return;body.replaceChildren();
-   if(['utilizadores','paginas','conteudo'].includes(k)){const i=el('input');i.placeholder='Pesquisar por nome e carregar em Enter';i.value=q;i.onkeydown=e=>{if(e.key==='Enter'){q=i.value.trim();show(k).catch(x=>say(x.message))}};body.append(i)}
-   const none=list=>{if(!list.length)body.append(el('p','','Nada para mostrar.'))};
-   if(k==='resumo'){const g=el('div','z13g');d.stats.forEach(([n,v])=>{const c=el('div','z13k');c.append(el('b','',v),el('span','',n));g.append(c)});
-    const c=el('div','z13c'),bars=el('div','z13bars'),max=Math.max(1,...d.week);d.week.forEach(v=>{const x=el('i','',v);x.style.height=(v/max*100)+'%';bars.append(x)});c.append(el('b','','Publicações de Páginas nos últimos 7 dias'),bars);body.append(g,el('br'),c);
-    const a=el('div','z13c'),t=el('textarea');t.placeholder='Aviso para todos os utilizadores…';t.maxLength=300;a.append(el('b','','Enviar aviso geral'),t);
-    btn(a,'Enviar',b=>{if(t.value.trim().length<3)return say('Escreve o aviso.');b.hidden=true;btn(a,'Confirmar envio a todos',()=>act({action:'aviso',body:t.value}))});body.append(a);
-    btn(body,'Gestão de contas (painel anterior)',()=>{w.remove();window.openZYRAAdmin?.()})}
-   if(k==='utilizadores'){d.items.forEach(u=>card(u.name,'ID '+u.id+' · '+u.pages+' Páginas · '+u.loops+' Loops'));none(d.items)}
-   if(k==='paginas'){d.items.forEach(p=>{const c=card(p.name,'Dono: '+p.owner+' · '+p.followers+' seguidores · '+(p.privacy==='public'?'ativa':'suspensa'));btn(c,'Ver',()=>{w.remove();window.openZYRAPage530(p.id)});sure(c,p.privacy==='public'?'Suspender':'Reativar',{action:p.privacy==='public'?'suspender':'reativar',id:p.id})});none(d.items)}
-   if(k==='conteudo'){d.loops.forEach(x=>sure(card('Loop de '+x.name,x.caption||'(sem legenda)'),'Apagar Loop',{action:'apagar_loop',id:x.id}));d.posts.forEach(x=>sure(card(x.name,x.body||'(foto)'),'Apagar publicação',{action:'apagar_publicacao',id:x.id}));none([...d.loops,...d.posts])}
-   if(k==='denuncias'){d.items.forEach(r=>{const c=card(r.name,r.who+': '+r.report);btn(c,'Arquivar',()=>act({action:'arquivar',id:r.page_id,user_id:r.user_id}));if(r.privacy==='public')sure(c,'Suspender',{action:'suspender',id:r.page_id})});none(d.items)}
-   if(k==='registo'){d.items.forEach(x=>card(x.action,new Date(x.created*1000).toLocaleString('pt-BR')));none(d.items)}
-  }
-  [['resumo','Visão geral'],['utilizadores','Utilizadores'],['paginas','Páginas'],['conteudo','Conteúdo'],['denuncias','Denúncias'],['registo','Registo']].forEach(([k,t])=>{const b=el('button','',t);b.type='button';b.onclick=()=>{q='';show(k).catch(e=>say(e.message))};nav.append(b);tabs[k]=b});
-  show('resumo').catch(e=>{body.replaceChildren(el('p','',e.message))});
+ const root=el('div');sec.querySelector('h2')?sec.querySelector('h2').after(root):sec.prepend(root);
+ const card=(title,lines)=>{const c=el('div','z14c');c.append(el('b','',title),...lines.map(l=>el('p','',l)));return c};
+ async function load(){
+  let d;try{d=await socialRequest('/api/social/pro')}catch(e){root.replaceChildren(el('p','',e.message));return}
+  const g=el('div','z14g');[['Visualizações',d.total.views],['Gostos',d.total.likes],['Comentários',d.total.comments],['Partilhas',d.total.shares],['Guardados',d.total.saves],['Conteúdos',d.contents],['Seguidores',d.followers],['Gostos (7 dias)',d.total.new]].forEach(([n,v])=>{const k=el('div','z14k');k.append(el('b','',v),el('span','',n));g.append(k)});
+  root.replaceChildren(el('h3','','O teu trabalho'),g,card('💡 Sugestões para ti',d.tips),el('h3','','Melhores conteúdos'),
+   ...(d.best.length?d.best.map((x,i)=>card((i+1)+'. '+x.title.slice(0,60),[(x.kind==='post'?'Publicação':'Loop')+' · '+x.likes+' gostos · '+x.comments+' comentários · '+x.shares+' partilhas'])):[el('p','','Ainda sem conteúdos.')]),
+   ...(d.pages.length?[el('h3','','As tuas Páginas'),...d.pages.map(p=>card(p.name,[p.followers+' seguidores',p.stars?p.yes+' de '+p.stars+' recomendam':'Ainda sem classificação']))]:[]));
  }
- window.zyraCreatorPanel=open;
- const admin=document.getElementById('zyraAdminEntry');if(admin)btn(admin,'⚡ Abrir Painel do Criador',open);
+ new MutationObserver(()=>{const on=sec.classList.contains('active');if(on&&!sec.dataset.on)load();sec.dataset.on=on?'1':''}).observe(sec,{attributes:true,attributeFilter:['class']});
 })();
 </script>
 """
-HTML = HTML.replace('</body></html>', _Z13_UI + '</body></html>', 1)
+HTML = HTML.replace('</body></html>', _Z14_UI + '</body></html>', 1)
+
+_Z15_PREV_GET, _Z15_PREV_POST = ZYRAHandler.do_GET, ZYRAHandler.do_POST
+def _z15_route(self, post):
+    path, _, query = self.path.partition('?')
+    if path != '/api/social/pages/postpref': return (_Z15_PREV_POST if post else _Z15_PREV_GET)(self)
+    user = self.current_user()
+    if not user: self.send_json(401, {'error': 'Inicia sessão para continuar.'}); return
+    try:
+        data = self.read_json() if post else {}
+        with connect_db() as db:
+            db.execute('CREATE TABLE IF NOT EXISTS z15_prefs(post_id INTEGER, user_id INTEGER, saved INTEGER DEFAULT 0, interest INTEGER DEFAULT 0, report TEXT, PRIMARY KEY(post_id,user_id))')
+            if query == 'reports=1' or data.get('archive'):
+                if not _zyra_admin_allowed(user): self.send_json(403, {'error': 'Só o proprietário do app.'}); return
+                if post: db.execute('UPDATE z15_prefs SET report=NULL WHERE post_id=? AND user_id=?', (int(data['post_id']), int(data['user_id'])))
+                rows = db.execute('SELECT f.post_id,f.user_id,f.report,u.name AS who,x.body,p.name AS page FROM z15_prefs f JOIN z101_posts x ON x.id=f.post_id JOIN zyra_pages p ON p.id=x.page_id JOIN auth_users u ON u.id=f.user_id WHERE f.report IS NOT NULL').fetchall()
+                self.send_json(200, {'reports': [dict(r) for r in rows]}); return
+            pid = int(data['post_id'] if post else query.partition('id=')[2])
+            item = db.execute('SELECT x.page_id,p.owner_id FROM z101_posts x JOIN zyra_pages p ON p.id=x.page_id WHERE x.id=?', (pid,)).fetchone()
+            if not item: self.send_json(404, {'error': 'Publicação não encontrada.'}); return
+            if post:
+                db.execute('INSERT OR IGNORE INTO z15_prefs(post_id,user_id) VALUES(?,?)', (pid, user['id']))
+                if 'saved' in data: db.execute('UPDATE z15_prefs SET saved=? WHERE post_id=? AND user_id=?', (int(bool(data['saved'])), pid, user['id']))
+                if 'interest' in data: db.execute('UPDATE z15_prefs SET interest=? WHERE post_id=? AND user_id=?', (1 if data['interest'] > 0 else -1, pid, user['id']))
+                if data.get('report'): db.execute('UPDATE z15_prefs SET report=? WHERE post_id=? AND user_id=?', (str(data['report'])[:300], pid, user['id']))
+            row = db.execute('SELECT saved,interest FROM z15_prefs WHERE post_id=? AND user_id=?', (pid, user['id'])).fetchone()
+            self.send_json(200, {'page_id': item['page_id'], 'mine': item['owner_id'] == user['id'], 'saved': row['saved'] if row else 0, 'interest': row['interest'] if row else 0,
+                'following': bool(db.execute('SELECT 1 FROM zyra_page_follows WHERE page_id=? AND user_id=?', (item['page_id'], user['id'])).fetchone()),
+                'shares': db.execute("SELECT COUNT(*) FROM z101_acts WHERE post_id=? AND kind='share'", (pid,)).fetchone()[0]})
+    except (KeyError, ValueError, TypeError):
+        self.send_json(400, {'error': 'Pedido inválido.'})
+ZYRAHandler.do_GET = lambda self: _z15_route(self, False)
+ZYRAHandler.do_POST = lambda self: _z15_route(self, True)
+
+_Z15_UI = r"""
+<style id="zyra-v615">
+.z15{border:1px solid #51276b;border-radius:18px;background:#130a1d;color:#fff;margin:0 0 12px;padding:12px 0 6px;text-align:left}
+.z15 header{display:flex;align-items:center;gap:10px;padding:0 12px;position:static;background:none}
+.z15 header b{flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.z15 .av{flex:0 0 44px;width:44px;height:44px;margin:0;border:2px solid #9b20ff;border-radius:50%;background:#8b10ff center/cover;display:grid;place-items:center;font:700 18px sans-serif}
+.z15 button{background:none;border:0;color:#fff;padding:6px}
+.z15 .fw{color:#c98cff;font-weight:700;text-shadow:0 0 8px #9b00ff;white-space:nowrap}
+.z15 .more{margin-left:auto}.z15 p{margin:8px 12px}.z15>img{display:block;width:100%}
+.z15 .acts{display:flex;align-items:center;gap:14px;padding:6px 8px}.z15 .acts button{display:flex;align-items:center;gap:5px}.z15 .acts button:last-child{margin-left:auto}
+.z15 svg{width:26px;height:26px;fill:none;stroke:#f6e8ff;stroke-width:1.7;filter:drop-shadow(0 0 3px #c04dff) drop-shadow(0 0 6px #9b00ff)}
+.z15 .more svg{stroke-width:3.6;stroke-linecap:round}
+.z15 .on svg{fill:#ff1f78;stroke:#ff1f78}.z15 .saved svg{fill:#c04dff}
+.z15 .cm{padding:0 12px}.z15 .cm input{width:100%;box-sizing:border-box;border-radius:22px;border:1px solid #6b2a99;background:#170f20;color:#fff;padding:10px 14px}
+</style>
+<script id="zyra-v615-js">
+(function(){
+ const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
+ const say=t=>window.toast?.(t),api=(u,m,d)=>socialRequest(u,m,d),F='/api/social/pages/feed',U='/api/social/pages/postpref';
+ const I={heart:'M12 21L3.500 12.500C1.500 10.500 1.500 7 3.500 5s6-2 8.500 1.500C14.500 3 18.500 3 20.500 5s2 5.500 0 7.500z',talk:'M7.500 19.500A9.500 9.500 0 1 0 4.500 16.500L3 21z',send:'M22 3L2 10.500l9 2.500 2.500 9zM11 13L22 3',save:'M5 3h14v18l-7-7-7 7z',dots:'M5 12h.1M12 12h.1M19 12h.1',plus:'M12 3a9 9 0 1 0 .1 0M12 8v8M8 12h8',minus:'M12 3a9 9 0 1 0 .1 0M8 12h8',flag:'M4 4h16v12H10l-4 4v-4H4zM12 7v4M12 13v.1',link:'M10 14l4-4M9 7l2-2a5 5 0 0 1 7 7l-2 2M15 17l-2 2a5 5 0 0 1-7-7l2-2',trash:'M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14'};
+ const svg=k=>'<svg viewBox="0 0 24 24"><path d="'+I[k]+'"/></svg>';
+ const btn=(to,k,t,fn,c)=>{const b=el('button',c||'');b.type='button';if(k)b.innerHTML=svg(k);if(t!=='')b.append(el('span','',t));b.onclick=()=>Promise.resolve(fn(b)).catch(e=>say(e.message));to.append(b);return b};
+ const sheet=()=>{document.getElementById('z11')?.remove();const w=el('div'),b=el('div');w.id='z11';w.append(b);w.onclick=e=>{if(e.target===w)w.remove()};document.body.append(w);b.close=()=>w.remove();return b};
+ const row=(to,k,t,fn)=>{const b=el('button');b.type='button';const i=el('i');i.innerHTML=svg(k);b.append(i,el('span','',t));b.onclick=()=>{to.close();Promise.resolve(fn()).catch(e=>say(e.message))};to.append(b)};
+ window.z15={card:(x,o)=>{
+  const c=el('article','z15'),h=el('header'),av=el('i','av',x.avatar?'':x.name[0]),name=el('b','',x.name),fw=el('button','fw'),acts=el('div','acts'),cm=el('div','cm');
+  if(x.avatar)av.style.backgroundImage='url("'+x.avatar+'")';let info=null,liked=!!x.liked,likes=Number(x.likes||0),shares=Number(x.shares||0);
+  fw.type='button';fw.hidden=true;h.append(av,name,fw);const more=btn(h,'dots','',()=>menu(),'more');more.setAttribute('aria-label','Mais opções');
+  const open=()=>info&&window.openZYRAPage530(info.page_id);av.onclick=name.onclick=open;c.append(h);if(x.body)c.append(el('p','',x.body));if(x.image){const m=el('img');m.src=x.image;c.append(m)}
+  const act=async d=>{await api(F,'POST',{post_id:x.id,as:o.as||0,...d})};
+  const like=btn(acts,'heart',likes,async()=>{await act({action:'like'});liked=!liked;likes+=liked?1:-1;paint()});
+  btn(acts,'talk',(x.comments||[]).length,()=>{cm.hidden=!cm.hidden;if(!cm.hidden)cm.querySelector('input').focus()});
+  const share=async()=>{const t=x.name+': '+(x.body||'')+' '+location.origin;if(navigator.share)await navigator.share({text:t});else{await navigator.clipboard.writeText(t);say('Copiado.')}await act({action:'share'});shares++;paint()};
+  const sh=btn(acts,'send',shares,share);
+  const keep=async()=>{info=await api(U,'POST',{post_id:x.id,saved:!info?.saved});paint();say(info.saved?'Guardado.':'Removido dos guardados.')};
+  const sv=btn(acts,'save','',keep);
+  const paint=()=>{like.classList.toggle('on',liked);like.querySelector('span').textContent=likes;sh.querySelector('span').textContent=shares;sv.classList.toggle('saved',!!info?.saved);
+   fw.hidden=!info||info.mine;if(info)fw.textContent=info.following?'• Seguindo':'• Seguir'};
+  fw.onclick=async()=>{try{await api('/api/social/pages/'+(info.following?'unfollow':'follow'),'POST',{page_id:info.page_id});info.following=!info.following;paint()}catch(e){say(e.message)}};
+  cm.hidden=true;(x.comments||[]).forEach(m=>cm.append(el('p','',m.name+': '+m.body)));const input=el('input');input.placeholder='Escreve um comentário e carrega em Enter';
+  input.onkeydown=async e=>{if(e.key!=='Enter'||!input.value.trim())return;const t=input.value.trim();input.value='';try{await act({action:'comment',body:t});input.before(el('p','','Tu: '+t))}catch(err){input.value=t;say(err.message)}};cm.append(input);
+  function menu(){const b=sheet();
+   row(b,'plus','Tenho interesse',async()=>{await api(U,'POST',{post_id:x.id,interest:1});say('Obrigado, vamos considerar.')});
+   row(b,'minus','Não tenho interesse',async()=>{await api(U,'POST',{post_id:x.id,interest:-1});c.remove()});
+   row(b,'save',info?.saved?'Remover dos guardados':'Guardar publicação',keep);
+   row(b,'flag','Denunciar publicação',()=>{const t=sheet();['Conteúdo impróprio','Fraude ou spam','Informação falsa','Discurso de ódio'].forEach(m=>row(t,'flag',m,async()=>{await api(U,'POST',{post_id:x.id,report:m});say('Denúncia enviada.')}))});
+   row(b,'dots','Mais opções',()=>{const m=sheet();row(m,'send','Partilhar',share);row(m,'link','Ver a Página',open);if(info?.mine&&o.as)row(m,'trash','Apagar publicação',()=>{const q=sheet();row(q,'trash','Confirmar apagar',async()=>{await act({action:'delete'});c.remove()})})})}
+  c.append(acts,cm);paint();api(U+'?id='+x.id).then(d=>{info=d;if(d.interest<0&&!o.reload)return c.remove();shares=d.shares;paint()}).catch(()=>{});return c}};
+ const stats=document.getElementById('stats');
+ if(stats){const sec=el('div','card'),list=el('div');sec.hidden=true;sec.append(el('b','','Denúncias de publicações'),list);stats.append(sec);
+  const show=l=>{sec.hidden=false;list.replaceChildren(...(l.length?[]:[el('p','','Sem denúncias pendentes.')]));l.forEach(r=>{const c=el('div','z12p');c.append(el('b','',r.page),el('p','',r.who+': '+r.report+' · '+(r.body||'(foto)')));
+    const b=el('button','z97b','Arquivar');b.type='button';b.onclick=()=>api(U,'POST',{archive:1,post_id:r.post_id,user_id:r.user_id}).then(d=>show(d.reports)).catch(e=>say(e.message));c.append(b);list.append(c)})};
+  new MutationObserver(()=>{const on=stats.classList.contains('active');if(on&&!sec.dataset.on)api(U+'?reports=1').then(d=>show(d.reports)).catch(()=>{sec.hidden=true});sec.dataset.on=on?'1':''}).observe(stats,{attributes:true,attributeFilter:['class']})}
+})();
+</script>
+"""
+HTML = HTML.replace('</body></html>', _Z15_UI + '</body></html>', 1)
+
+_Z16_UI = r"""
+<style id="zyra-v616">
+.tabs button[onclick*="alerts"] .badge{display:none!important}
+.z16f{display:inline-grid;place-items:center;flex:0 0 44px;width:44px;height:44px;margin-right:10px;border-radius:50%;border:2px solid #9b20ff;background:#8b10ff center/cover;color:#fff;font:700 17px sans-serif;vertical-align:middle;float:left}
+</style>
+<script id="zyra-v616-js">
+(function(){
+ const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
+ const say=t=>window.toast?.(t);
+ // foto nos pedidos de amizade
+ let photos=null,at=0,wait;
+ async function faces(){
+  const rows=[...document.querySelectorAll('small,p,span,div')].filter(n=>!n.children.length&&/^Pedido de amizade$/i.test(n.textContent.trim()));
+  if(!rows.length)return;
+  if(!photos||Date.now()-at>30000){try{photos=(await socialRequest('/api/social/avatars')).avatars||{};at=Date.now()}catch(e){return}}
+  rows.forEach(n=>{const box=n.parentElement;if(!box||box.querySelector('.z16f,.avatar,img'))return;const name=box.querySelector('b,strong')?.textContent.trim();if(!name)return;
+   const f=el('i','z16f',photos[name]?'':name[0].toUpperCase());if(photos[name])f.style.backgroundImage='url("'+photos[name].replace(/"/g,'%22')+'")';box.prepend(f)});
+ }
+ // "Seguir" só existe nas Páginas: tira-o do perfil das pessoas
+ function noFollow(){document.querySelectorAll('.screen button').forEach(b=>{if(!b.closest('#zyraLoopsFeed,#z97,.z15,#pages')&&/^\s*[+＋✓]?\s*(Seguir|A seguir|Seguindo)\s*$/.test(b.textContent)&&b.closest('.screen')?.textContent.includes('Mensagem'))b.style.setProperty('display','none','important')})}
+ new MutationObserver(()=>{clearTimeout(wait);wait=setTimeout(()=>{noFollow();faces()},200)}).observe(document.body,{childList:true,subtree:true});
+ // os bloqueados de Páginas abrem a partir da linha que já existia
+ window.addEventListener('click',e=>{
+  const row=e.target.closest?.('.setting-row');if(!row||!/Utilizadores bloqueados/.test(row.textContent))return;
+  e.stopImmediatePropagation();e.preventDefault();document.getElementById('z11')?.remove();
+  const w=el('div'),b=el('div');w.id='z11';w.append(b);w.onclick=x=>{if(x.target===w)w.remove()};document.body.append(w);
+  const btn=(to,t,fn)=>{const x=el('button','',t);x.type='button';x.onclick=()=>Promise.resolve(fn(x)).catch(y=>say(y.message));to.append(x);return x};
+  const users=[...document.querySelectorAll('button')].find(x=>/Ver utilizadores bloqueados/.test(x.textContent));
+  b.append(el('h3','','Bloqueios'));if(users)btn(b,'Utilizadores bloqueados',()=>{w.remove();users.click()});
+  const list=el('div');b.append(el('h4','','Páginas'),list);list.append(el('p','','A carregar…'));
+  socialRequest('/api/social/pages/blocked').then(d=>{list.replaceChildren();if(!d.blocked.length)list.append(el('p','','Nenhuma Página bloqueada.'));
+   d.blocked.forEach(p=>btn(list,p.name+' · Desbloquear',async x=>{await socialRequest('/api/social/pages/prefs','POST',{page_id:p.id,blocked:false});x.remove();say('Página desbloqueada.')}))}).catch(y=>{list.replaceChildren(el('p','',y.message))});
+ },true);
+ // restos de "\n" escritos no ecrã
+ const junk=()=>[...document.body.childNodes,...(document.getElementById('zyraApp')?.childNodes||[])].forEach(n=>{if(n.nodeType===3&&/^(\s|\\n)+$/.test(n.nodeValue)&&n.nodeValue.includes('\\n'))n.remove()});
+ junk();setTimeout(junk,1500);
+})();
+</script>
+"""
+HTML = HTML.replace('</body></html>', _Z16_UI + '</body></html>', 1)
 
 if __name__ == "__main__":
     init_db()
