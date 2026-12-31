@@ -13144,6 +13144,93 @@ html body .z9e{display:flex;align-items:center;gap:12px;width:100%;margin:12px 0
 """
 HTML = HTML.replace('</body></html>', _Z90_UI + '</body></html>', 1)
 
+# ===== Entrada / criar conta: novo visual =====
+_AUTH_STYLE_UI = r"""
+<style id="zyra-auth-style">
+#authScreen.auth-screen,body.zyra-light #authScreen{display:flex;align-items:stretch;justify-content:center;padding:0;background:#0a070c;color:#fff}
+#authScreen .auth-card,body.zyra-light #authScreen .auth-card{position:relative;isolation:isolate;width:min(100%,440px);min-height:100%;height:max-content;box-sizing:border-box;padding:22px 26px 26px;background:none;color:#fff;border:0;border-radius:0;box-shadow:none;display:flex;flex-direction:column}
+#authScreen .auth-card::before{content:'';position:fixed;z-index:-1;pointer-events:none;width:min(135vw,600px);aspect-ratio:1;border-radius:50%;left:calc(50% - min(95vw,420px));top:calc(-1 * min(62vw,270px));background:linear-gradient(180deg,#3a0d63,#2a0838 60%,#1c0620);box-shadow:0 0 60px #7a1cff33}
+#zaBack{width:40px;height:40px;margin:0 0 0 -10px;background:none;border:0;color:#fff;cursor:pointer}
+#zaBack svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
+#authScreen .auth-brand{justify-content:flex-start;margin:6px 0 clamp(28px,8vh,72px)}
+#authScreen .auth-logo{width:52px;height:52px;font-size:38px;border-radius:16px;box-shadow:0 0 14px #b52cff,0 0 34px #7a1cff88}
+#authScreen .auth-brand h1,body.zyra-light #authScreen .auth-brand h1{font-size:24px;color:#fff;letter-spacing:3px}
+#authScreen .auth-brand small,body.zyra-light #authScreen .auth-brand small{color:#cdb6e4}
+#authScreen h2{text-align:left;font-size:32px;margin:0 0 6px}
+#authScreen .auth-switch{width:auto;align-self:flex-start;margin:0 0 8px;padding:4px 0;text-align:left;color:#b9adc4;font-size:14px}
+#authScreen .auth-switch b{color:#c45cff;text-shadow:0 0 10px #a52cff}
+#authScreen .auth-sub,body.zyra-light #authScreen .auth-sub{text-align:left;color:#a996b8;margin:0 0 6px}
+#zaSteps{display:flex;gap:6px;margin:12px 0 4px}
+#zaSteps i{flex:1;height:4px;border-radius:4px;background:#2b2033}
+#zaSteps i.on{background:linear-gradient(90deg,#801bff,#e52ac5);box-shadow:0 0 8px #c23cff}
+#authForm>p.auth-sub{font-size:13px;color:#d9b8ff!important}
+#authScreen .zr{margin:16px 0 0}
+#authScreen .zr .auth-input,body.zyra-light #authScreen .zr .auth-input{height:56px;padding:18px 16px 4px 50px!important;border:1.5px solid #5d5366;border-radius:19px;background:#0c090f;color:#fff;font-size:16px;transition:border-color .2s,box-shadow .2s}
+#authScreen .zr input.auth-input::placeholder{color:transparent}
+#authScreen .zr .auth-input:focus{border-color:#c44bff;box-shadow:0 0 0 1px #c44bff,0 0 16px #a52cff77}
+#authScreen .zr>svg{left:17px}
+.zl{position:absolute;left:50px;top:28px;transform:translateY(-50%);color:#9d93a6;font-size:15px;pointer-events:none;transition:top .18s,font-size .18s,color .18s}
+.zr:has(input:focus) .zl,.zr:has(input:not(:placeholder-shown)) .zl,.zr:has(select) .zl{top:13px;font-size:11px;color:#d29bff}
+#authScreen .auth-password-wrap .auth-input{padding-right:86px!important}
+#authScreen .auth-eye{top:28px;background:none;border:0;color:#c45cff;font-weight:700;font-size:12px;text-transform:uppercase}
+#zaMeter{display:flex;align-items:center;gap:5px;margin:9px 4px 0;font-size:12px;color:#a996b8}
+#zaMeter i{width:40px;height:4px;border-radius:4px;background:#2b2033}
+#authScreen #authSubmit,#authScreen #zrNext{width:auto;min-width:142px;float:right;margin:28px 0 0;padding:15px 24px;border-radius:19px;font-size:15px;box-shadow:0 6px 24px #8f22ff66;display:inline-flex;align-items:center;justify-content:center;gap:14px;cursor:pointer}
+#authScreen #authSubmit::after,#authScreen #zrNext::after{content:'';width:20px;height:20px;background:#fff;filter:drop-shadow(0 0 4px #fff);-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10 3h9v18h-9M3 12h11M10 8l4 4-4 4'/%3E%3C/svg%3E") center/contain no-repeat}
+#authScreen .zr-back{display:none!important}
+#authScreen .auth-forgot{align-self:flex-end;margin:14px 2px 0;color:#c45cff;text-decoration:none;font-weight:700}
+#authScreen .auth-foot{margin-top:auto;padding-top:34px}
+#authScreen .auth-input:-webkit-autofill{-webkit-text-fill-color:#fff;-webkit-box-shadow:0 0 0 60px #0c090f inset}
+</style>
+<script>
+(function(){
+ const $=id=>document.getElementById(id);
+ const DIAL={AO:'244',PT:'351',BR:'55',MZ:'258',CV:'238',GW:'245',ST:'239',GQ:'240',CD:'243',CG:'242',NA:'264',ZA:'27',ZM:'260',FR:'33',GB:'44',US:'1'};
+ const TITLES=['Como te chamas?','Quando nasceste e em que continente estás?','Onde vives?','Os teus contactos','Protege a tua conta'];
+ function start(){
+  const form=$('authForm'),card=document.querySelector('.auth-card');if(!form||!card||$('zaBack'))return;
+  const back=document.createElement('button');back.type='button';back.id='zaBack';back.setAttribute('aria-label','Voltar');back.innerHTML='<svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>';card.prepend(back);
+  const title=$('authTitle'),sw=$('authSwitch'),sub=$('authSubtitle');title.after(sw,sub);
+  const bar=document.createElement('div');bar.id='zaSteps';bar.innerHTML='<i></i>'.repeat(5);form.before(bar);
+  form.style.display='flow-root';
+  const forgot=$('zyraForgotPassword');form.after(forgot);
+  form.querySelectorAll('.zr').forEach(w=>{const f=w.querySelector('input:not([type=hidden]),select');if(!f)return;
+   const l=document.createElement('label');l.className='zl';l.htmlFor=f.id;l.textContent=f.id==='zrPhone'?'Telemóvel':f.getAttribute('aria-label')||{authEmail:'E-mail',authPassword:'Palavra-passe'}[f.id];
+   if(f.tagName==='INPUT')f.placeholder=' ';else f.options[0].text='Escolhe';w.append(l)});
+  const pass=$('authPassword'),meter=document.createElement('div');meter.id='zaMeter';meter.innerHTML='<i></i><i></i><i></i><i></i><span></span>';pass.closest('.zr').after(meter);
+  const strength=()=>{const v=pass.value,n=v.length<8?(v?1:0):1+[/[a-z]/.test(v)&&/[A-Z]/.test(v),/\d/.test(v),/[^A-Za-z0-9]/.test(v)].filter(Boolean).length;
+   meter.querySelectorAll('i').forEach((i,k)=>i.style.background=k<n?['#ff5c8a','#ffb14d','#c45cff','#43e6a0'][n-1]:'');
+   meter.querySelector('span').textContent=!v?'Mínimo 8 caracteres':v.length<8?'Muito curta':['Fraca','Razoável','Boa','Forte'][n-1]};
+  pass.addEventListener('input',strength);
+  const country=$('zrCountry'),phone=$('zrPhone');
+  if(country)country.addEventListener('change',()=>{if(/^(\+\d{1,3}\s?)?$/.test(phone.value))phone.value=DIAL[country.value]?'+'+DIAL[country.value]+' ':''});
+  let mode=$('authSubmit').textContent.includes('Criar')?'register':'login';
+  function paint(){
+   const reg=mode==='register',info=form.querySelector(':scope>p.auth-sub');
+   const step=info?Math.max(0,parseInt((info.textContent.match(/\d+/)||[1])[0],10)-1):0;
+   title.textContent=reg?'Criar conta':'Entrar';
+   sw.innerHTML=reg?'Já tens uma conta? <b>Iniciar sessão</b>':'Ainda não tens conta? <b>Criar conta</b>';
+   sub.textContent=reg?TITLES[step]:'Bem-vindo de volta à ZYRA.';
+   if(info)info.textContent='Passo '+(step+1)+' de 5';
+   back.style.visibility=reg?'visible':'hidden';bar.style.display=reg?'flex':'none';
+   bar.querySelectorAll('i').forEach((i,k)=>i.classList.toggle('on',k<=step));
+   meter.style.display=reg&&step===4?'flex':'none';forgot.style.display=reg?'none':'';strength();
+  }
+  back.onclick=()=>{const prev=form.querySelector('.zr-back');if(prev&&prev.style.display!=='none'){prev.click();paint()}else window.setAuthMode('login')};
+  const old=window.setAuthMode;window.setAuthMode=m=>{old(m);mode=m;paint()};
+  card.addEventListener('click',()=>setTimeout(paint,0));form.addEventListener('submit',()=>setTimeout(paint,0));
+  form.addEventListener('keydown',e=>{if(e.key==='Enter')setTimeout(paint,0)});
+  paint();
+ }
+ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start,{once:true});else start();
+})();
+</script>
+"""
+HTML = HTML.replace('</body></html>', _AUTH_STYLE_UI + '</body></html>', 1)
+
+HTML = HTML.replace('<style id="zyra-auth-style">', """<style id="zyra-auth-style">
+#authScreen .zr select.auth-input{-webkit-appearance:none;appearance:none;background:#0c090f url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23c45cff' stroke-width='3'%3E%3Cpath d='M5 9l7 7 7-7'/%3E%3C/svg%3E") no-repeat right 18px center}""", 1)
+
 if __name__ == "__main__":
     init_db()
     print("\\nZYRA V5.23.95 iniciada!")
