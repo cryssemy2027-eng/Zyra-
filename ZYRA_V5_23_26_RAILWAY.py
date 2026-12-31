@@ -13450,6 +13450,189 @@ _ZYRA_LEGAL_UI='\n<style id="zyra-legal-css">\n#zyraLegal{position:fixed;inset:0
 HTML=HTML.replace('</body></html>',_ZYRA_LEGAL_UI+'</body></html>',1)
 
 
+import base64, urllib.parse, threading, sqlite3, time, json, os
+# ===== Notificações push (chegam com a app fechada) =====
+try:
+    from pywebpush import webpush as _zpush_webpush, WebPushException as _ZPushError
+except ImportError:
+    _zpush_webpush = None
+    print('[ZYRA_PUSH] pywebpush não instalado: notificações push desativadas.')
+_ZPUSH_ICON = 'iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAIAAADdvvtQAAACEUlEQVR42u3b243CUAxF0RBRAPSaLqBXSoAOUB4fvud67QYGMQvbSOT2enwX6Wyrt0AACSABJIAkgASQABJAEkACSAAJIAkgASSABJAEkAASQAJIAEkACSABJIAkgASQABJAEkACSAAJIAkgASSABJAAkgASQAJIAEkACSABJICkf91He0Hbxz/lcO+nCSQrTABJAAkgASSAJIAEkAASQBJAAkgACSAJIAEkgASQAJJONNyP6gt/H369kicCat8xE4ieuSYQOlmj2gSiByB6AKIn9EuGGyhGz5jfTwEyeKwwegCiJ1EPQPS4gZzMAKETqscKowcgegCiJ1SPGwgdE4gegOgBiJ6OetxAZXomoAOQwWOF0QMQPQDR01RP0xvIyQyQwWOF0QMQPc31dAFEjxvIyQyQwWOF0UNPC0D0WGGOHhOIHhMIHXpaTCB6AKLHCnP0mED00NNiAllbJhA9ANFjhdGDTgtABo8VRg9A9ChrhTl6TCB6TCBrS0ETiB6A6LHCHD3KmkD0mEBJa6vw7870SVjb6tEMgOgBSABJAAkgASSAJIAEkAASQBJAAkgACSAJIAEkgASQBJAAUl3Fj/V4MssEEkASQAJIAAkgCSABJIAEkASQABJAAkgCSAAJIAEkASSABJAAEkASQAJIAAkgCSABJIAEkASQABJAAkgCSAAJIAEkgCSABJAAEkDSvn6Dy3qvaknH7QAAAABJRU5ErkJggg=='
+_ZPUSH_HOSTS = ('fcm.googleapis.com', '.push.services.mozilla.com', '.notify.windows.com', 'web.push.apple.com', '.push.apple.com')
+
+def _zpush_tables(db):
+    db.execute('CREATE TABLE IF NOT EXISTS zpush_subs(endpoint TEXT PRIMARY KEY, user_id INTEGER, p256dh TEXT, auth TEXT)')
+    db.execute('CREATE TABLE IF NOT EXISTS zpush_keys(id INTEGER PRIMARY KEY, private TEXT, public TEXT)')
+
+def _zpush_vapid():
+    with connect_db() as db:
+        _zpush_tables(db)
+        row = db.execute('SELECT private,public FROM zpush_keys WHERE id=1').fetchone()
+        if not row:
+            from cryptography.hazmat.primitives.asymmetric import ec
+            from cryptography.hazmat.primitives import serialization
+            key = ec.generate_private_key(ec.SECP256R1())
+            enc = lambda b: base64.urlsafe_b64encode(b).decode().rstrip('=')
+            private = enc(key.private_numbers().private_value.to_bytes(32, 'big'))
+            public = enc(key.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint))
+            db.execute('INSERT OR IGNORE INTO zpush_keys VALUES(1,?,?)', (private, public))
+            row = db.execute('SELECT private,public FROM zpush_keys WHERE id=1').fetchone()
+        return row['private'], row['public']
+
+def _zpush_send(user_id, title, body, tag):
+    with connect_db() as db:
+        _zpush_tables(db)
+        subs = db.execute('SELECT endpoint,p256dh,auth FROM zpush_subs WHERE user_id=?', (user_id,)).fetchall()
+    if not subs: return
+    private = _zpush_vapid()[0]
+    contact = os.environ.get('BREVO_SENDER') or 'admin@example.com'
+    for sub in subs:
+        try:
+            _zpush_webpush({'endpoint': sub['endpoint'], 'keys': {'p256dh': sub['p256dh'], 'auth': sub['auth']}},
+                data=json.dumps({'title': title, 'body': body[:160], 'tag': tag}), vapid_private_key=private,
+                vapid_claims={'sub': 'mailto:' + contact}, ttl=86400, timeout=10, headers={'Urgency': 'high'})
+        except _ZPushError as e:
+            code = getattr(e.response, 'status_code', 0)
+            if code in (404, 410):
+                with connect_db() as db: db.execute('DELETE FROM zpush_subs WHERE endpoint=?', (sub['endpoint'],))
+            else: print('[ZYRA_PUSH] Falha no envio:', code)
+        except Exception as e:
+            print('[ZYRA_PUSH] Falha no envio:', type(e).__name__)
+
+# Cada fonte devolve: id, destinatário, título, texto
+_ZPUSH_SOURCES = {
+    'sms': ('direct_messages', "SELECT m.id, m.receiver_id AS uid, u.name AS title, 'Enviou-lhe uma mensagem' AS body FROM direct_messages m JOIN auth_users u ON u.id=m.sender_id WHERE m.id>?"),
+    'grupo': ('social_group_messages', "SELECT m.id, g.user_id AS uid, s.name AS title, u.name || ' escreveu no grupo' AS body FROM social_group_messages m JOIN social_group_members g ON g.group_id=m.group_id AND g.user_id<>m.user_id JOIN social_groups s ON s.id=m.group_id JOIN auth_users u ON u.id=m.user_id WHERE m.id>?"),
+    'pagina': ('z102_msgs', "SELECT m.id, CASE m.from_page WHEN 1 THEN m.user_id ELSE p.owner_id END AS uid, CASE m.from_page WHEN 1 THEN p.name ELSE u.name END AS title, CASE m.from_page WHEN 1 THEN 'Respondeu à sua mensagem' ELSE 'Mensagem para a Página ' || p.name END AS body FROM z102_msgs m JOIN zyra_pages p ON p.id=m.page_id JOIN auth_users u ON u.id=m.user_id WHERE m.id>?"),
+    'pagina2': ('zyra_page_direct_messages', "SELECT m.id, CASE m.sender_kind WHEN 'page' THEN m.user_id ELSE p.owner_id END AS uid, CASE m.sender_kind WHEN 'page' THEN p.name ELSE u.name END AS title, 'Nova mensagem' AS body FROM zyra_page_direct_messages m JOIN zyra_pages p ON p.id=m.page_id JOIN auth_users u ON u.id=m.user_id WHERE m.id>?"),
+    'aviso': ('notifications', "SELECT id, user_id AS uid, 'ZYRA' AS title, body FROM notifications WHERE id>?"),
+}
+
+def _zpush_check(marks):
+    pending = []
+    with connect_db() as db:
+        for name, (table, sql) in _ZPUSH_SOURCES.items():
+            try:
+                top = db.execute('SELECT COALESCE(MAX(id),0) FROM %s' % table).fetchone()[0]
+                # na primeira leitura não se reenvia o que já existia
+                if name in marks and top > marks[name]:
+                    pending += [(name, dict(r)) for r in db.execute(sql + ' LIMIT 100', (marks[name],)).fetchall()]
+                marks[name] = top
+            except sqlite3.OperationalError:
+                marks.setdefault(name, 0)
+    for name, row in pending:
+        _zpush_send(row['uid'], row['title'] or 'ZYRA', row['body'] or '', '%s-%s' % (name, row['title']))
+
+def _zpush_loop():
+    marks = {}
+    while True:
+        try: _zpush_check(marks)
+        except Exception as e: print('[ZYRA_PUSH]', type(e).__name__, e)
+        time.sleep(3)
+
+_ZPUSH_SW = """
+self.addEventListener('install',()=>self.skipWaiting());
+self.addEventListener('activate',e=>e.waitUntil(clients.claim()));
+self.addEventListener('push',e=>{let d={};try{d=e.data.json()}catch(x){}
+ e.waitUntil(clients.matchAll({type:'window',includeUncontrolled:true}).then(list=>{
+  if(list.some(c=>c.visibilityState==='visible'))return;
+  return self.registration.showNotification(d.title||'ZYRA',{body:d.body||'',tag:d.tag,renotify:!!d.tag,icon:'/zyra-icon.png',vibrate:[200,100,200]})}))});
+self.addEventListener('notificationclick',e=>{e.notification.close();
+ e.waitUntil(clients.matchAll({type:'window',includeUncontrolled:true}).then(list=>list.length?list[0].focus():clients.openWindow('/')))});
+"""
+
+def _zpush_file(self, content, kind):
+    self.send_response(200)
+    self.send_header('Content-Type', kind)
+    self.send_header('Content-Length', str(len(content)))
+    self.send_header('Cache-Control', 'no-cache')
+    self.end_headers()
+    self.wfile.write(content)
+
+_ZPUSH_PREV_GET, _ZPUSH_PREV_POST = ZYRAHandler.do_GET, ZYRAHandler.do_POST
+def _zpush_get(self):
+    path = self.path.partition('?')[0]
+    if path == '/sw.js': return _zpush_file(self, _ZPUSH_SW.encode(), 'application/javascript; charset=utf-8')
+    if path == '/zyra-icon.png': return _zpush_file(self, base64.b64decode(_ZPUSH_ICON), 'image/png')
+    if path == '/manifest.webmanifest':
+        data = {'name': 'ZYRA', 'short_name': 'ZYRA', 'start_url': '/', 'display': 'standalone', 'background_color': '#09060d', 'theme_color': '#09060d',
+                'icons': [{'src': '/zyra-icon.png', 'sizes': '192x192', 'type': 'image/png'}]}
+        return _zpush_file(self, json.dumps(data).encode(), 'application/manifest+json')
+    if path == '/api/push/key':
+        if not self.current_user(): self.send_json(401, {'error': 'Inicie sessão.'}); return
+        if not _zpush_webpush: self.send_json(503, {'error': 'As notificações ainda não estão disponíveis no servidor.'}); return
+        self.send_json(200, {'key': _zpush_vapid()[1]}); return
+    return _ZPUSH_PREV_GET(self)
+
+def _zpush_post(self):
+    if self.path == '/api/logout':
+        # ao terminar sessão, este utilizador deixa de receber notificações
+        user = self.current_user()
+        if user:
+            with connect_db() as db:
+                _zpush_tables(db)
+                db.execute('DELETE FROM zpush_subs WHERE user_id=?', (user['id'],))
+        return _ZPUSH_PREV_POST(self)
+    if self.path != '/api/push/subscribe': return _ZPUSH_PREV_POST(self)
+    user = self.current_user()
+    if not user: self.send_json(401, {'error': 'Inicie sessão.'}); return
+    try:
+        data = self.read_json()
+        endpoint, p256dh, auth = str(data['endpoint']), str(data['keys']['p256dh']), str(data['keys']['auth'])
+        url = urllib.parse.urlparse(endpoint); host = url.hostname or ''
+        known = any(host == h or (h.startswith('.') and host.endswith(h)) for h in _ZPUSH_HOSTS)
+        if url.scheme != 'https' or not known or len(endpoint) > 1000 or len(p256dh) > 200 or len(auth) > 100: raise ValueError
+    except (KeyError, TypeError, ValueError):
+        self.send_json(400, {'error': 'Pedido inválido.'}); return
+    with connect_db() as db:
+        _zpush_tables(db)
+        db.execute('INSERT OR REPLACE INTO zpush_subs VALUES(?,?,?,?)', (endpoint, user['id'], p256dh, auth))
+    self.send_json(200, {'ok': True})
+ZYRAHandler.do_GET, ZYRAHandler.do_POST = _zpush_get, _zpush_post
+if _zpush_webpush:
+    threading.Thread(target=_zpush_loop, daemon=True).start()
+
+_ZPUSH_UI = r"""
+<link rel="manifest" href="/manifest.webmanifest">
+<style id="zyra-push">#zpush{position:fixed;left:12px;right:12px;bottom:108px;z-index:5900;display:flex;gap:8px;align-items:center;padding:12px;border-radius:18px;border:1px solid #c04dff;background:#14091ff5;color:#fff;box-shadow:0 0 16px #9b00ff99;font-size:13px}#zpush span{flex:1}.zpush-b{border:0;border-radius:14px;padding:9px 14px;color:#fff;font-weight:700;background:linear-gradient(135deg,#8b10ff,#e016dc)}</style>
+<script id="zyra-push-js">
+(function(){
+ const ok='serviceWorker' in navigator&&'PushManager' in window&&'Notification' in window;
+ const say=t=>window.toast?.(t);
+ const bytes=s=>Uint8Array.from(atob((s+'='.repeat((4-s.length%4)%4)).replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
+ async function subscribe(){
+  const key=(await socialRequest('/api/push/key')).key;
+  await navigator.serviceWorker.register('/sw.js');const reg=await navigator.serviceWorker.ready;
+  const sub=await reg.pushManager.getSubscription()||await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:bytes(key)});
+  await socialRequest('/api/push/subscribe','POST',sub.toJSON());
+ }
+ async function enable(){
+  if(!ok)return say('Este navegador não permite notificações. No iPhone, adicione primeiro a ZYRA ao ecrã principal.');
+  if(await Notification.requestPermission()!=='granted')return say('As notificações estão bloqueadas. Autorize-as nas definições do navegador.');
+  try{await subscribe();document.getElementById('zpush')?.remove();say('Notificações ativadas neste telemóvel.')}catch(e){say(e.message||'Não foi possível ativar.')}
+ }
+ const button=text=>{const b=document.createElement('button');b.type='button';b.className='zpush-b';b.textContent=text;return b};
+ const set=document.getElementById('settings');
+ if(set){const card=document.createElement('div'),b=button('Ativar notificações'),p=document.createElement('p');card.className='card';p.textContent='Receba mensagens e avisos mesmo com a aplicação fechada.';b.onclick=enable;card.append(p,b);set.querySelector('h2')?set.querySelector('h2').after(card):set.prepend(card)}
+ // com sessão iniciada: renova a inscrição ou convida a ativar (uma vez)
+ let done=false;
+ async function check(){
+  if(done||!ok)return;
+  try{await socialRequest('/api/push/key')}catch(e){return}
+  if(Notification.permission==='granted'){try{await subscribe();done=true}catch(e){}return}
+  done=true;let seen='';try{seen=localStorage.getItem('zpush-asked')||''}catch(e){}
+  if(Notification.permission!=='default'||seen)return;
+  const w=document.createElement('div'),t=document.createElement('span'),yes=button('Ativar'),no=button('✕');w.id='zpush';t.textContent='Quer receber notificações de mensagens neste telemóvel?';
+  const close=()=>{try{localStorage.setItem('zpush-asked','1')}catch(e){}w.remove()};yes.onclick=()=>{close();enable()};no.onclick=close;w.append(t,yes,no);document.body.append(w);
+ }
+ // depois de sair e voltar a entrar, a inscrição é refeita
+ window.addEventListener('click',e=>{if(/Terminar sessão|Sair da conta/i.test(e.target.closest?.('button')?.textContent||''))done=false},true);
+ setTimeout(check,3000);setInterval(check,20000);
+})();
+</script>
+"""
+HTML = HTML.replace('</body></html>', _ZPUSH_UI + '</body></html>', 1)
+
 if __name__ == "__main__":
     init_db()
     print("\\nZYRA V5.23.98 iniciada!")
