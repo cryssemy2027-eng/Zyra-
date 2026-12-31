@@ -4927,6 +4927,8 @@ def init_db():
             used_at REAL,
             created_at REAL NOT NULL
         )""")
+        if 'attempts' not in [c[1] for c in db.execute('PRAGMA table_info(zyra_password_resets)')]:
+            db.execute('ALTER TABLE zyra_password_resets ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0')
 init_db()
 
 _ZYRA_V532_AUTH_PREVIOUS_POST = ZYRAHandler.do_POST
@@ -4936,63 +4938,60 @@ def _zyra_v532_auth_post(self):
         except Exception as e: self.send_json(400,{'error':str(e)}); return
         email=str(payload.get('email','')).strip().lower()
         if not email or len(email)>254 or '@' not in email:
-            self.send_json(400,{'error':'Indica um e-mail válido.'}); return
-        with connect_db() as db:
-            row=db.execute('SELECT id,name,email FROM auth_users WHERE email=? COLLATE NOCASE',(email,)).fetchone()
-            # Resposta neutra para não revelar se existe uma conta.
-            if not row:
-                self.send_json(200,{'ok':True,'message':'Se existir uma conta com esse e-mail, receberás instruções.'}); return
-            token=secrets.token_urlsafe(32)
-            token_hash=hashlib.sha256(token.encode()).hexdigest()
-            now=time.time()
-            db.execute('UPDATE zyra_password_resets SET used_at=? WHERE user_id=? AND used_at IS NULL',(now,row['id']))
-            db.execute('INSERT INTO zyra_password_resets(user_id,token_hash,expires_at,created_at) VALUES(?,?,?,?)',(row['id'],token_hash,now+1800,now))
-        public_url=os.environ.get('ZYRA_PUBLIC_URL','').strip().rstrip('/')
-        if public_url and not public_url.startswith(('https://','http://')):
-            public_url='https://'+public_url
-        if not public_url and os.environ.get('RAILWAY_PUBLIC_DOMAIN'):
-            public_url='https://'+os.environ['RAILWAY_PUBLIC_DOMAIN'].strip()
+            self.send_json(400,{'error':'Indique um e-mail válido.'}); return
         api_key=os.environ.get('BREVO_API_KEY','').strip()
         sender=(os.environ.get('BREVO_SENDER') or os.environ.get('SMTP_FROM','')).strip()
-        if not (public_url and api_key and sender):
-            self.send_json(503,{'error':'A recuperação ainda não está configurada. Confirma BREVO_API_KEY e BREVO_SENDER no Railway.'}); return
+        if not (api_key and sender):
+            self.send_json(503,{'error':'A recuperação ainda não está configurada. Confirme BREVO_API_KEY e BREVO_SENDER no Railway.'}); return
+        # Resposta neutra para não revelar se existe uma conta.
+        neutral={'ok':True,'message':'Se existir uma conta com esse e-mail, receberá um código.'}
+        now=time.time()
         with connect_db() as db:
-            row=db.execute('SELECT id,email FROM auth_users WHERE email=? COLLATE NOCASE',(email,)).fetchone()
-            # Resposta neutra para não revelar se existe uma conta.
-            if not row:
-                self.send_json(200,{'ok':True,'message':'Se existir uma conta com esse e-mail, receberás instruções.'}); return
-            token=secrets.token_urlsafe(32)
-            token_hash=hashlib.sha256(token.encode()).hexdigest()
-            now=time.time()
+            row=db.execute('SELECT id FROM auth_users WHERE email=? COLLATE NOCASE',(email,)).fetchone()
+            if not row: self.send_json(200,neutral); return
+            sent=[r[0] for r in db.execute('SELECT created_at FROM zyra_password_resets WHERE user_id=? AND created_at>?',(row['id'],now-3600))]
+            # Um código por minuto e no máximo cinco por hora.
+            if len(sent)>=5 or (sent and now-max(sent)<60): self.send_json(200,neutral); return
+            code='%06d'%secrets.randbelow(1000000)
+            salt=secrets.token_hex(8)
+            stored=salt+':'+hashlib.sha256((salt+code).encode()).hexdigest()
             db.execute('UPDATE zyra_password_resets SET used_at=? WHERE user_id=? AND used_at IS NULL',(now,row['id']))
-            db.execute('INSERT INTO zyra_password_resets(user_id,token_hash,expires_at,created_at) VALUES(?,?,?,?)',(row['id'],token_hash,now+1800,now))
-        reset_url=public_url+'/?reset_token='+token
+            db.execute('INSERT INTO zyra_password_resets(user_id,token_hash,expires_at,created_at) VALUES(?,?,?,?)',(row['id'],stored,now+600,now))
         try:
             body={'sender':{'name':'ZYRA','email':sender},'to':[{'email':email}],
-                  'subject':'Recuperar palavra-passe da ZYRA',
-                  'textContent':'Recebemos um pedido para alterar a palavra-passe da tua conta ZYRA.\n\nAbre esta ligação (válida por 30 minutos):\n'+reset_url+'\n\nSe não foste tu, ignora esta mensagem.'}
+                  'subject':'Código de recuperação da ZYRA',
+                  'textContent':'O seu código de recuperação da ZYRA é: '+code+'\n\nÉ válido durante 10 minutos. Não o partilhe com ninguém.\n\nSe não fez este pedido, ignore esta mensagem.'}
             req=urllib.request.Request('https://api.brevo.com/v3/smtp/email',data=json.dumps(body).encode('utf-8'),
                 headers={'api-key':api_key,'Content-Type':'application/json','Accept':'application/json'},method='POST')
             with urllib.request.urlopen(req,timeout=20):
                 pass
         except Exception as smtp_error:
+            with connect_db() as db:
+                db.execute('DELETE FROM zyra_password_resets WHERE token_hash=?',(stored,))
             print('[ZYRA_PASSWORD_RESET] Falha Brevo:', type(smtp_error).__name__, getattr(smtp_error,'code',''))
-            self.send_json(503,{'error':'Não foi possível enviar o e-mail. Tenta novamente mais tarde.'}); return
-        self.send_json(200,{'ok':True,'message':'Se existir uma conta com esse e-mail, receberás instruções.'}); return
+            self.send_json(503,{'error':'Não foi possível enviar o e-mail. Tente novamente mais tarde.'}); return
+        self.send_json(200,neutral); return
     if self.path == '/api/auth/password-reset/confirm':
         try: payload=self.read_json()
         except Exception as e: self.send_json(400,{'error':str(e)}); return
-        token=str(payload.get('token','')).strip(); new_password=str(payload.get('new_password',''))
-        if len(token)<20 or len(new_password)<8 or len(new_password)>128:
-            self.send_json(400,{'error':'Ligação inválida ou palavra-passe fora dos limites (8 a 128 caracteres).'}); return
-        token_hash=hashlib.sha256(token.encode()).hexdigest(); now=time.time()
+        email=str(payload.get('email','')).strip().lower()
+        code=str(payload.get('code','')).strip(); new_password=str(payload.get('new_password',''))
+        if len(new_password)<8 or len(new_password)>128:
+            self.send_json(400,{'error':'A palavra-passe deve ter entre 8 e 128 caracteres.'}); return
+        invalid={'error':'Código incorreto ou expirado. Se necessário, peça um novo.'}
+        now=time.time(); ok=False
         with connect_db() as db:
-            row=db.execute('SELECT id,user_id FROM zyra_password_resets WHERE token_hash=? AND used_at IS NULL AND expires_at>?',(token_hash,now)).fetchone()
-            if not row: self.send_json(400,{'error':'Esta ligação expirou ou já foi utilizada. Solicita outra recuperação.'}); return
-            salt,digest=password_record(new_password)
-            db.execute('UPDATE auth_users SET password_hash=?,password_salt=? WHERE id=?',(digest,salt,row['user_id']))
-            db.execute('UPDATE zyra_password_resets SET used_at=? WHERE user_id=? AND used_at IS NULL',(now,row['user_id']))
-        self.send_json(200,{'ok':True,'message':'Palavra-passe alterada. Já podes iniciar sessão.'}); return
+            row=db.execute('SELECT r.id,r.user_id,r.token_hash FROM zyra_password_resets r JOIN auth_users u ON u.id=r.user_id WHERE u.email=? COLLATE NOCASE AND r.used_at IS NULL AND r.expires_at>? ORDER BY r.id DESC LIMIT 1',(email,now)).fetchone()
+            # Cada tentativa é contada antes de comparar; máximo de cinco.
+            if row and db.execute('UPDATE zyra_password_resets SET attempts=attempts+1 WHERE id=? AND attempts<5',(row['id'],)).rowcount:
+                salt,digest=row['token_hash'].partition(':')[::2]
+                if secrets.compare_digest(digest,hashlib.sha256((salt+code).encode()).hexdigest()):
+                    new_salt,new_digest=password_record(new_password)
+                    db.execute('UPDATE auth_users SET password_hash=?,password_salt=? WHERE id=?',(new_digest,new_salt,row['user_id']))
+                    db.execute('UPDATE zyra_password_resets SET used_at=? WHERE user_id=? AND used_at IS NULL',(now,row['user_id']))
+                    ok=True
+        if not ok: self.send_json(400,invalid); return
+        self.send_json(200,{'ok':True,'message':'Palavra-passe alterada. Já pode iniciar sessão.'}); return
     return _ZYRA_V532_AUTH_PREVIOUS_POST(self)
 ZYRAHandler.do_POST=_zyra_v532_auth_post
 
@@ -5018,14 +5017,12 @@ _ZYRA_V532_AUTH_UI = r"""
  window.zyraRequestPasswordReset=async function(ev){
   if(ev){ev.preventDefault();ev.stopPropagation();}
   const email=(document.getElementById('authEmail')?.value||'').trim();
-  if(!email){toast('Escreve primeiro o teu e-mail.');document.getElementById('authEmail')?.focus();return}
+  if(!email){toast('Escreva primeiro o seu e-mail.');document.getElementById('authEmail')?.focus();return}
   const button=document.getElementById('zyraForgotPassword');
-  if(button){button.disabled=true;button.textContent='A enviar instruções...';}
+  if(button){button.disabled=true;button.textContent='A enviar o código...';}
   try{
-   const r=await fetch('/api/auth/password-reset/request',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email})});
-   const d=await r.json();
-   if(!r.ok)throw new Error(d.error||'Não foi possível pedir a recuperação.');
-   toast(d.message||'Se a conta existir, receberás instruções por e-mail.');
+   await askCode(email);
+   openResetScreen(email);
   }catch(e){
    toast(e.message||'Falha ao pedir recuperação. Tenta novamente.');
    console.error('[ZYRA_PASSWORD_RESET_UI]',e);
@@ -5033,10 +5030,20 @@ _ZYRA_V532_AUTH_UI = r"""
    if(button){button.disabled=false;button.textContent='Esqueceste-te da palavra-passe?';}
   }
  };
- function checkResetToken(){const token=new URLSearchParams(location.search).get('reset_token');if(!token)return;
-  const box=document.createElement('div');box.className='auth-reset-panel';box.innerHTML='<b>Definir nova palavra-passe</b><input id="zyraResetNewPass" class="auth-input" type="password" minlength="8" maxlength="128" placeholder="Nova palavra-passe"><input id="zyraResetConfirmPass" class="auth-input" type="password" minlength="8" maxlength="128" placeholder="Confirmar palavra-passe"><button id="zyraResetSubmit" class="auth-submit" type="button">Guardar nova palavra-passe</button>';
-  const card=document.querySelector('.auth-card');if(card)card.appendChild(box);
-  box.querySelector('#zyraResetSubmit').onclick=async()=>{const a=box.querySelector('#zyraResetNewPass').value,b=box.querySelector('#zyraResetConfirmPass').value;if(a.length<8){toast('Usa pelo menos 8 caracteres.');return}if(a!==b){toast('As palavras-passe não coincidem.');return}try{const r=await fetch('/api/auth/password-reset/confirm',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token,new_password:a})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Não foi possível alterar.');toast(d.message);history.replaceState({},'',location.pathname);box.remove()}catch(e){toast(e.message)}};
+ function openResetScreen(email){
+  document.getElementById('zyraResetScreen')?.remove();
+  const box=document.createElement('div');box.className='auth-reset-panel';box.id='zyraResetScreen';box.style.cssText='position:fixed;inset:0;z-index:99990;overflow:auto;margin:0;border:0;border-radius:0;background:#0b060f;color:#fff;display:flex;flex-direction:column;gap:12px;padding:56px max(20px,calc(50% - 200px))';box.innerHTML='<b style="font-size:22px">Introduza o código</b><span style="color:#b9a6c8">Enviámos um código de 6 dígitos para o seu e-mail, caso exista uma conta. É válido durante 10 minutos. Verifique também o spam.</span><input id="zyraResetCode" class="auth-input" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000" aria-label="Código de 6 dígitos" style="text-align:center;font-size:24px;letter-spacing:8px"><input id="zyraResetNewPass" class="auth-input" type="password" autocomplete="new-password" maxlength="128" placeholder="Nova palavra-passe"><input id="zyraResetConfirmPass" class="auth-input" type="password" autocomplete="new-password" maxlength="128" placeholder="Confirmar palavra-passe"><button id="zyraResetSubmit" class="auth-submit" type="button">Guardar nova palavra-passe</button><p id="zyraResetMsg" role="status"></p><button id="zyraResetResend" type="button" class="auth-forgot">Reenviar código</button><button id="zyraResetClose" type="button" class="auth-forgot">Voltar a Entrar</button>';
+  document.body.appendChild(box);
+  const $q=id=>box.querySelector('#'+id),say=t=>{$q('zyraResetMsg').textContent=t};
+  $q('zyraResetCode').oninput=e=>{e.target.value=e.target.value.replace(/\D/g,'').slice(0,6)};
+  $q('zyraResetClose').onclick=()=>box.remove();
+  $q('zyraResetResend').onclick=async()=>{say('A enviar…');try{await askCode(email);say('Pedido enviado. Só é possível receber um código por minuto.')}catch(e){say(e.message)}};
+  $q('zyraResetSubmit').onclick=async()=>{const code=$q('zyraResetCode').value,a=$q('zyraResetNewPass').value,b=$q('zyraResetConfirmPass').value;if(code.length!==6){say('Introduza os 6 dígitos do código.');return}if(a.length<8){say('Use pelo menos 8 caracteres.');return}if(a!==b){say('As palavras-passe não coincidem.');return}say('A guardar…');try{const r=await fetch('/api/auth/password-reset/confirm',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email,code,new_password:a})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Não foi possível alterar.');box.remove();toast(d.message)}catch(e){say(e.message)}};
+ }
+ async function askCode(email){
+  const r=await fetch('/api/auth/password-reset/request',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email})});
+  const d=await r.json();
+  if(!r.ok)throw new Error(d.error||'Não foi possível pedir o código.');
  }
  const startAuthExtras=()=>{
   installAuthExtras();
@@ -5045,7 +5052,6 @@ _ZYRA_V532_AUTH_UI = r"""
    forgot.dataset.zyraBound='1';
    forgot.addEventListener('click',window.zyraRequestPasswordReset);
   }
-  checkResetToken();
  };
  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',startAuthExtras,{once:true});else startAuthExtras();
 })();
@@ -12026,7 +12032,7 @@ html body #z30chat .top button{flex:0 0 40px;width:40px;height:40px;margin:0;pad
     const ordered=r.items.filter(c=>root(c)===c).flatMap(c=>[c,...r.items.filter(k=>k!==c&&root(k)===c)]);
     ordered.forEach(c=>{const m=el('div','z30m'+(root(c)!==c?' reply':'')),body=el('div'),b=el('div','z30b'),f=el('div','z30f');body.style.minWidth=0;
      b.append(el('b','',c.name),el('span','',c.text));f.append(el('span','',c.ago));
-     if(t.type==='post'){if(c.id<1e9){const l=btn(c.liked?'on':'','Curtir'+(c.likes?' · '+c.likes:''),'Curtir comentário',async()=>{try{await api('/api/social/comment-like','POST',{comment_id:c.id});await load()}catch(e){say(e.message)}});f.append(l)}
+     if(t.type==='post'){if(c.id<1e9){const l=btn(c.liked?'on z80l':'z80l',c.likes?' '+c.likes:'','Curtir comentário',async()=>{try{await api('/api/social/comment-like','POST',{comment_id:c.id});await load()}catch(e){say(e.message)}});l.insertAdjacentHTML('afterbegin','<svg class="z80h" viewBox="0 0 24 24"><path d="M12 21L3.5 12.5C1.5 10.5 1.5 7 3.5 5s6-2 8.5 1.5C14.5 3 18.5 3 20.5 5s2 5.5 0 7.5z"/></svg>');l.setAttribute('aria-pressed',!!c.liked);f.append(l)}
       f.append(btn('','Responder','Responder',()=>reply(c)))}
      else f.append(btn('','Mencionar','Mencionar',()=>put('@'+c.name+' ')));
      body.append(b,f);m.append(face(c.name,c.avatar),body);list.append(m)});
@@ -12271,7 +12277,7 @@ _Z24_UI = r"""
   const draw=items=>{list.replaceChildren();const tops=items.filter(m=>!m.parent);
    tops.forEach(m=>[m,...items.filter(x=>x.parent===m.id)].forEach(c=>{const v=el('div','z24m'+(c.parent?' r':''));v.append(el('b','',c.name),el('div','',c.body));
     if(c.image){const i=el('img');i.src=c.image;v.append(i)}
-    v.append(btn(c.liked?'on':'','♥ '+(c.likes||'Curtir'),()=>call({op:'like',cid:c.id})),btn('','Responder',()=>{parent=m.id;note.textContent='A responder a '+c.name;t.focus()}));list.append(v)}))};
+    const hb=btn(c.liked?'on z80l':'z80l',c.likes?' '+c.likes:'',()=>call({op:'like',cid:c.id}));hb.setAttribute('aria-label','Gostar do comentário');hb.insertAdjacentHTML('afterbegin','<svg class="z80h" viewBox="0 0 24 24"><path d="M12 21L3.5 12.5C1.5 10.5 1.5 7 3.5 5s6-2 8.5 1.5C14.5 3 18.5 3 20.5 5s2 5.5 0 7.5z"/></svg>');v.append(hb,btn('','Responder',()=>{parent=m.id;note.textContent='A responder a '+c.name;t.focus()}));list.append(v)}))};
   file.onchange=async()=>{if(!file.files[0])return;try{image=await shrink(file.files[0]);note.textContent='Imagem pronta a enviar'}catch(e){note.textContent='Não consegui ler a imagem.'}};
   const send=async()=>{if(!t.value.trim()&&!image)return;go.disabled=true;try{await call({op:'add',body:t.value,parent,image});t.value='';image='';parent=0;file.value='';note.textContent=''}catch(e){note.textContent=e.message}go.disabled=false};
   const go=btn('z24btn','➤',send);t.onkeydown=e=>{if(e.key==='Enter')send()};
@@ -12557,7 +12563,7 @@ def _z47_route(self, post):
                 rows = db.execute("SELECT p.name FROM zyra_pages p JOIN zyra_page_seal s ON s.page_id=p.id WHERE s.status='active' AND (SELECT COUNT(*) FROM zyra_pages q WHERE lower(q.name)=lower(p.name))=1").fetchall()
                 self.send_json(200, {'names': [r['name'] for r in rows]}); return
             if not post and data.get('list'):
-                if not admin: self.send_json(403, {'error': 'Só o ADM da app.'}); return
+                if not admin: self.send_json(403, {'error': 'Acesso reservado à equipa ZYRA.'}); return
                 rows = db.execute("SELECT r.page_id,r.doc,p.name,u.name AS owner,u.email FROM z47_requests r JOIN zyra_pages p ON p.id=r.page_id JOIN auth_users u ON u.id=p.owner_id WHERE r.status='pending' ORDER BY r.at LIMIT 20").fetchall()
                 self.send_json(200, {'requests': [dict(r) for r in rows]}); return
             pid = int(data.get('page_id', 0))
@@ -12567,7 +12573,7 @@ def _z47_route(self, post):
                 db.execute("INSERT INTO notifications(user_id,actor_id,kind,entity_id,body,created_at) VALUES(?,?,'selo',?,?,?)", (to, user['id'], pid, text, time.time()))
             current = db.execute('SELECT status FROM z47_requests WHERE page_id=?', (pid,)).fetchone()
             if post and 'approve' in data:
-                if not admin: self.send_json(403, {'error': 'Só o ADM da app.'}); return
+                if not admin: self.send_json(403, {'error': 'Acesso reservado à equipa ZYRA.'}); return
                 if not current or current['status'] != 'pending': self.send_json(400, {'error': 'Pedido já tratado.'}); return
                 status = 'active' if data['approve'] else 'refused'
                 # o documento é apagado assim que há decisão
@@ -12606,13 +12612,13 @@ _Z47_UI = r"""
  const shrink=f=>new Promise((ok,no)=>{const i=new Image(),u=URL.createObjectURL(f);i.onload=()=>{const k=Math.min(1,1400/Math.max(i.width,i.height)),c=el('canvas');c.width=i.width*k;c.height=i.height*k;c.getContext('2d').drawImage(i,0,0,c.width,c.height);URL.revokeObjectURL(u);ok(c.toDataURL('image/jpeg',.85))};i.onerror=()=>no(new Error('Imagem inválida.'));i.src=u});
  window.zyraSealItem=async(v,item,sheet,id)=>{
   let st;try{st=(await socialRequest(U+'?page_id='+id)).status}catch(e){return}
-  const text={off:'Pedir ao ADM da ZYRA',pending:'À espera da decisão',active:'Aprovado',refused:'Recusado · podes pedir outra vez'};
+  const text={off:'Pedir verificação',pending:'Em revisão',active:'Aprovado',refused:'Recusado · podes pedir outra vez'};
   v.append(item('star','Selo de verificação',text[st],st==='active'?'#3ddc6a':st==='pending'?'#ffb14a':'#9a8aab',()=>{
    if(st==='active'||st==='pending')return sheet('Selo de verificação',el('p','',text[st]));
    const box=el('div','z30'),file=el('input'),view=el('img');file.type='file';file.accept='image/*';view.hidden=true;let doc='';
    file.onchange=async()=>{try{doc=await shrink(file.files[0]);view.src=doc;view.hidden=false}catch(e){say(e.message)}};
-   box.append(el('p','','Envia só a foto da frente do teu documento de identidade. Só o ADM a vê, e é apagada depois da decisão.'),file,view);
-   btn(box,'Enviar pedido',async b=>{if(!doc)return say('Escolhe a foto do documento.');b.disabled=true;try{await socialRequest(U,'POST',{page_id:id,doc});st='pending';box.replaceChildren(el('p','','Pedido enviado ao ADM.'))}catch(e){b.disabled=false;throw e}});
+   box.append(el('p','','Envie apenas uma fotografia da frente do seu documento de identidade. A fotografia serve só para a verificação e será eliminada automaticamente após a revisão. Receberá uma notificação em breve.'),file,view);
+   btn(box,'Enviar pedido',async b=>{if(!doc)return say('Escolhe a foto do documento.');b.disabled=true;try{await socialRequest(U,'POST',{page_id:id,doc});st='pending';box.replaceChildren(el('p','','Pedido enviado. Receberá uma notificação em breve.'))}catch(e){b.disabled=false;throw e}});
    sheet('Selo de verificação',box)}))};
  // ecrã do ADM, fora do Painel de Administração
  const set=document.getElementById('settings');
@@ -12692,11 +12698,11 @@ def _z50_route(self, post):
             def note(to, text):
                 db.execute("INSERT INTO notifications(user_id,actor_id,kind,entity_id,body,created_at) VALUES(?,?,'selo',0,?,?)", (to, user['id'], text, time.time()))
             if data.get('list'):
-                if not admin: self.send_json(403, {'error': 'Só o ADM da app.'}); return
+                if not admin: self.send_json(403, {'error': 'Acesso reservado à equipa ZYRA.'}); return
                 rows = db.execute("SELECT s.user_id,s.doc,u.name,u.email FROM z50_user_seal s JOIN auth_users u ON u.id=s.user_id WHERE s.status='pending' ORDER BY s.at LIMIT 20").fetchall()
                 self.send_json(200, {'requests': [dict(r) for r in rows]}); return
             if post and 'approve' in data:
-                if not admin: self.send_json(403, {'error': 'Só o ADM da app.'}); return
+                if not admin: self.send_json(403, {'error': 'Acesso reservado à equipa ZYRA.'}); return
                 target = int(data['user_id']); status = 'active' if data['approve'] else 'refused'
                 if not db.execute("UPDATE z50_user_seal SET status=?,doc=NULL,at=? WHERE user_id=? AND status='pending'", (status, time.time(), target)).rowcount:
                     self.send_json(400, {'error': 'Pedido já tratado.'}); return
@@ -12741,23 +12747,25 @@ _Z50_UI = r"""
  function icons(){
   document.querySelectorAll('#settings .setting-row,#settings .account-tool,#settings label,.zyra-market-action').forEach(r=>{
    const t=(r.querySelector('b,strong')?.textContent||r.textContent).trim(),m=MAP.find(x=>x[0].test(t))||(r.classList.contains('zyra-market-action')&&MAP.find(x=>x[0].test(r.textContent.replace(/^[^\p{L}]+/u,''))));if(!m)return;
-   let i=r.querySelector('.setting-icon,.tool-icon')||r.firstElementChild;if(!i||i.matches('input,b,strong,select')||i.querySelector('input,b,svg'))return;i.innerHTML=svg(m[1])});
+   let i=r.querySelector('.setting-icon,.tool-icon')||r.firstElementChild;if(!i||i.matches('input,b,strong,select')||i.querySelector('input,b,svg'))return;
+   if(!/\p{L}/u.test(i.textContent)){i.innerHTML=svg(m[1]);return}
+   const x=[...i.childNodes].find(n=>n.nodeType===3&&n.nodeValue.trim());if(x)x.nodeValue=x.nodeValue.replace(/^[^\p{L}]+/u,' ');const s=el('span');s.innerHTML=svg(m[1]);i.prepend(s)});
   [[/^❤️?\s*/,'heart'],[/^💬\s*/,'talk'],[/^↩️?\s*/,'reply'],[/^✉️?\s*/,'mail'],[/^👥\s*/,'friends'],[/^🤝\s*/,'friends']].forEach(([re,k])=>{
    const w=document.createTreeWalker(document.getElementById('settings')||document.body,NodeFilter.SHOW_TEXT);let n;const hits=[];while((n=w.nextNode()))if(re.test(n.nodeValue.trimStart())&&n.nodeValue.trim().length>2)hits.push(n);
    hits.forEach(n=>{n.nodeValue=n.nodeValue.trimStart().replace(re,' ');const s=el('span');s.innerHTML=svg(k);n.before(s)})});
   const bag=document.querySelector('.zyra-market-bag');if(bag&&!bag.querySelector('svg'))bag.innerHTML=svg('store');
   // "Contas individuais" dá lugar à verificação do perfil
-  document.querySelectorAll('button').forEach(b=>{if(b.dataset.z50||!/Contas individuais/.test(b.textContent))return;b.dataset.z50='1';b.removeAttribute('onclick');b.innerHTML='<span class="tool-icon">'+svg('shield')+'</span><b>Verificação de perfil</b><small>Pedir o selo ao ADM</small>';b.onclick=e=>{e.stopPropagation();seal()}});
+  document.querySelectorAll('button').forEach(b=>{if(b.dataset.z50||!/Contas individuais/.test(b.textContent))return;b.dataset.z50='1';b.removeAttribute('onclick');b.innerHTML='<span class="tool-icon">'+svg('shield')+'</span><b>Verificação de perfil</b><small>Confirmar a sua identidade</small>';b.onclick=e=>{e.stopPropagation();seal()}});
  }
  function page(title){document.getElementById('z50g')?.remove();const w=el('div');w.id='z50g';btn(w,'✕',()=>w.remove());w.append(el('h2','',title));document.body.append(w);return w}
  const shrink=(f,max)=>new Promise((ok,no)=>{const i=new Image(),u=URL.createObjectURL(f);i.onload=()=>{const k=Math.min(1,max/Math.max(i.width,i.height)),c=el('canvas');c.width=i.width*k;c.height=i.height*k;c.getContext('2d').drawImage(i,0,0,c.width,c.height);URL.revokeObjectURL(u);ok(c.toDataURL('image/jpeg',.82))};i.onerror=()=>no(new Error('Imagem inválida.'));i.src=u});
  const photo=(to,max,done)=>{const f=el('input'),v=el('img');f.type='file';f.accept='image/*';v.hidden=true;f.onchange=async()=>{try{const d=await shrink(f.files[0],max);v.src=d;v.hidden=false;done(d)}catch(e){say(e.message)}};to.append(f,v)};
  async function seal(){
   const st=(await api('/api/zyra/userverify')).status.toString(),w=page('Verificação de perfil');
-  if(st==='active'||st==='pending')return w.append(el('p','',st==='active'?'O teu perfil está verificado.':'O teu pedido está à espera da decisão do ADM.'));
+  if(st==='active'||st==='pending')return w.append(el('p','',st==='active'?'O teu perfil está verificado.':'O seu pedido está em revisão. Receberá uma notificação em breve.'));
   if(st==='refused')w.append(el('p','','O pedido anterior foi recusado. Podes enviar outra vez.'));
-  w.append(el('p','','Envia só a foto da frente do teu documento de identidade. Só o ADM a vê e é apagada depois da decisão.'));let doc='';photo(w,1400,d=>doc=d);
-  btn(w,'Enviar pedido',async b=>{if(!doc)return say('Escolhe a foto do documento.');b.disabled=true;try{await api('/api/zyra/userverify','POST',{doc});w.remove();say('Pedido enviado ao ADM.')}catch(e){b.disabled=false;throw e}})}
+  w.append(el('p','','Envie apenas uma fotografia da frente do seu documento de identidade. A fotografia serve só para a verificação e será eliminada automaticamente após a revisão. Receberá uma notificação em breve.'));let doc='';photo(w,1400,d=>doc=d);
+  btn(w,'Enviar pedido',async b=>{if(!doc)return say('Escolhe a foto do documento.');b.disabled=true;try{await api('/api/zyra/userverify','POST',{doc});w.remove();say('Pedido enviado. Receberá uma notificação em breve.')}catch(e){b.disabled=false;throw e}})}
  // pedidos de perfil no mesmo ecrã do ADM que os das Páginas
  const set=document.getElementById('settings');
  if(set){const box=el('div','card'),list=el('div');box.hidden=true;box.append(el('b','','Pedidos de selo de perfis'),list);set.append(box);
@@ -13221,12 +13229,227 @@ HTML = HTML.replace('</body></html>', _AUTH_STYLE_UI + '</body></html>', 1)
 HTML = HTML.replace('<style id="zyra-auth-style">', """<style id="zyra-auth-style">
 #authScreen .zr select.auth-input{-webkit-appearance:none;appearance:none;background:#0c090f url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23c45cff' stroke-width='3'%3E%3Cpath d='M5 9l7 7 7-7'/%3E%3C/svg%3E") no-repeat right 18px center}""", 1)
 
+# ===== Centro de recomendações, carrinho e ícone de Grupos =====
+def _z80_tables(db):
+    db.execute('CREATE TABLE IF NOT EXISTS zyra_page_reviews(page_id INTEGER, user_id INTEGER, stars INTEGER, text TEXT, PRIMARY KEY(page_id,user_id))')
+    db.execute('CREATE TABLE IF NOT EXISTS z80_rec_time(page_id INTEGER, user_id INTEGER, created REAL, PRIMARY KEY(page_id,user_id))')
+    db.execute('CREATE TABLE IF NOT EXISTS z80_rec_likes(page_id INTEGER, author_id INTEGER, user_id INTEGER, PRIMARY KEY(page_id,author_id,user_id))')
+    db.execute('CREATE TABLE IF NOT EXISTS z80_rec_comments(id INTEGER PRIMARY KEY AUTOINCREMENT, page_id INTEGER, author_id INTEGER, user_id INTEGER, body TEXT, created REAL)')
+    db.execute('CREATE TABLE IF NOT EXISTS z102_notes(id INTEGER PRIMARY KEY AUTOINCREMENT, page_id INTEGER, body TEXT, seen INTEGER DEFAULT 0)')
+
+def _z80_age(ts):
+    if not ts: return ''
+    s = max(0, time.time() - ts)
+    if s < 60: return 'agora'
+    if s < 3600: return '%d min' % (s // 60)
+    if s < 86400: return '%dh' % (s // 3600)
+    if s < 604800: return '%dd' % (s // 86400)
+    return '%dsem' % (s // 604800)
+
+def _z80_avatar(db, uid):
+    row = db.execute('SELECT state_json FROM user_states WHERE user_id=?', (uid,)).fetchone()
+    try: return json.loads(row['state_json']).get('avatar', '') if row else ''
+    except (TypeError, ValueError): return ''
+
+_Z80_PREV_GET, _Z80_PREV_POST = ZYRAHandler.do_GET, ZYRAHandler.do_POST
+def _z80_route(self, post):
+    path, _, query = self.path.partition('?')
+    if path != '/api/social/recs': return (_Z80_PREV_POST if post else _Z80_PREV_GET)(self)
+    user = self.current_user()
+    if not user: self.send_json(401, {'error': 'Inicie sessão para continuar.'}); return
+    try:
+        data = self.read_json() if post else {}
+        pid = int(data['page_id'] if post else query.partition('id=')[2])
+        me = user['id']
+        with connect_db() as db:
+            _z80_tables(db)
+            page = db.execute('SELECT name,owner_id,privacy FROM zyra_pages WHERE id=?', (pid,)).fetchone()
+            if not page or (page['privacy'] != 'public' and page['owner_id'] != me):
+                self.send_json(404, {'error': 'Página não encontrada.'}); return
+            owner = page['owner_id'] == me
+            who = user.get('name', 'Alguém')
+            if post:
+                action = data.get('action')
+                if action in ('publish', 'remove'):
+                    if owner: self.send_json(403, {'error': 'Não pode recomendar a sua própria Página.'}); return
+                    if action == 'remove':
+                        db.execute('DELETE FROM zyra_page_reviews WHERE page_id=? AND user_id=?', (pid, me))
+                        db.execute('DELETE FROM z80_rec_time WHERE page_id=? AND user_id=?', (pid, me))
+                        db.execute('DELETE FROM z80_rec_likes WHERE page_id=? AND author_id=?', (pid, me))
+                        db.execute('DELETE FROM z80_rec_comments WHERE page_id=? AND author_id=?', (pid, me))
+                    else:
+                        yes = bool(data.get('recommend'))
+                        db.execute('INSERT OR REPLACE INTO zyra_page_reviews VALUES(?,?,?,?)', (pid, me, 5 if yes else 1, str(data.get('text', '')).strip()[:500]))
+                        db.execute('INSERT OR REPLACE INTO z80_rec_time VALUES(?,?,?)', (pid, me, time.time()))
+                        db.execute('INSERT INTO z102_notes(page_id,body) VALUES(?,?)', (pid, who + (' recomendou' if yes else ' não recomendou') + ' a Página'))
+                else:
+                    author = int(data.get('author_id') or 0)
+                    if not db.execute('SELECT 1 FROM zyra_page_reviews WHERE page_id=? AND user_id=?', (pid, author)).fetchone():
+                        self.send_json(404, {'error': 'Recomendação não encontrada.'}); return
+                    if action == 'like':
+                        if not db.execute('DELETE FROM z80_rec_likes WHERE page_id=? AND author_id=? AND user_id=?', (pid, author, me)).rowcount:
+                            db.execute('INSERT INTO z80_rec_likes VALUES(?,?,?)', (pid, author, me))
+                    elif action == 'comment' and str(data.get('body', '')).strip():
+                        db.execute('INSERT INTO z80_rec_comments(page_id,author_id,user_id,body,created) VALUES(?,?,?,?,?)', (pid, author, me, str(data['body']).strip()[:500], time.time()))
+                    else: self.send_json(400, {'error': 'Ação inválida.'}); return
+                self.send_json(200, {'ok': True}); return
+            rows = db.execute("""SELECT r.user_id,r.stars,r.text,u.name,t.created FROM zyra_page_reviews r JOIN auth_users u ON u.id=r.user_id
+                LEFT JOIN z80_rec_time t ON t.page_id=r.page_id AND t.user_id=r.user_id WHERE r.page_id=? ORDER BY COALESCE(t.created,0) DESC, r.rowid DESC LIMIT 100""", (pid,)).fetchall()
+            total, good = db.execute('SELECT COUNT(*), COALESCE(SUM(stars>=4),0) FROM zyra_page_reviews WHERE page_id=?', (pid,)).fetchone()
+            items = []
+            for r in rows:
+                key = (pid, r['user_id'])
+                items.append({'author_id': r['user_id'], 'name': r['name'], 'avatar': _z80_avatar(db, r['user_id']), 'yes': r['stars'] >= 4, 'text': r['text'] or '',
+                    'ago': _z80_age(r['created']), 'mine': r['user_id'] == me,
+                    'likes': db.execute('SELECT COUNT(*) FROM z80_rec_likes WHERE page_id=? AND author_id=?', key).fetchone()[0],
+                    'liked': bool(db.execute('SELECT 1 FROM z80_rec_likes WHERE page_id=? AND author_id=? AND user_id=?', key + (me,)).fetchone()),
+                    'comments': [{'name': c['name'], 'body': c['body'], 'ago': _z80_age(c['created'])} for c in db.execute(
+                        'SELECT c.body,c.created,u.name FROM z80_rec_comments c JOIN auth_users u ON u.id=c.user_id WHERE c.page_id=? AND c.author_id=? ORDER BY c.id LIMIT 100', key).fetchall()]})
+            self.send_json(200, {'name': page['name'], 'owner': owner, 'total': total, 'percent': round(good * 100 / total) if total else 0, 'items': items})
+    except (KeyError, ValueError, TypeError):
+        self.send_json(400, {'error': 'Pedido inválido.'})
+ZYRAHandler.do_GET = lambda self: _z80_route(self, False)
+ZYRAHandler.do_POST = lambda self: _z80_route(self, True)
+
+_Z80_UI = r"""
+<style id="zyra-v680">
+.z80h{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round;vertical-align:-4px}
+button.on .z80h,button[aria-pressed="true"] .z80h{fill:#ff1f78;stroke:#ff1f78}
+.z80l{display:inline-flex!important;align-items:center;gap:3px}
+.z80g{width:1.35em;height:1.35em;vertical-align:-.3em;margin-right:6px;fill:none;stroke:url(#z80grad);stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.ico .z80g{width:38px;height:38px;margin:0;stroke:url(#z80grad)!important}
+.z80s{position:fixed;inset:0;z-index:6800;background:#09060d;color:#fff;overflow:auto;padding:12px 12px 40px}
+.z80s>*{max-width:640px;margin-left:auto;margin-right:auto}
+.z80top{display:flex;align-items:center;gap:10px;margin-bottom:12px}.z80top b{font-size:19px}
+.z80top button{width:40px;height:40px;border-radius:50%;border:1px solid #6b2a99;background:#170f20;color:#fff;font-size:22px}
+.z80c{background:#170f20;border:1px solid #3f2154;border-radius:18px;padding:14px;margin-bottom:12px;overflow-wrap:anywhere}
+.z80c p{margin:10px 0 0;line-height:1.45;white-space:pre-wrap}
+.z80pct{font-size:34px;font-weight:800;color:#d56bff}.z80m{color:#a996b8;font-size:12px}
+.z80row{display:flex;gap:10px;align-items:center}.z80row>div{flex:1;min-width:0}
+.z80av{flex:0 0 44px;width:44px;height:44px;border-radius:50%;display:grid;place-items:center;font-weight:700;background:#8b10ff center/cover}
+.z80b{border:1px solid #6b2a99;background:#21132f;color:#fff;border-radius:14px;padding:10px 14px}
+.z80b.on,.z80p{background:linear-gradient(135deg,#8b10ff,#e016dc);border:0;color:#fff;border-radius:14px;padding:11px 16px;font-weight:700}
+.z80s textarea,.z80s input{width:100%;box-sizing:border-box;background:#21152c;border:1px solid #6b2a99;border-radius:16px;color:#fff;padding:12px;margin:10px 0 0;font:inherit}
+.z80acts{display:flex;gap:18px;margin-top:12px;border-top:1px solid #33203f;padding-top:8px}
+.z80acts button{background:none;border:0;color:#d9c8e6;padding:4px 0}
+.z80com{background:#241632;border-radius:4px 16px 16px 16px;padding:8px 12px;margin-top:8px}
+.z80s img.z80ph{width:64px;height:64px;border-radius:12px;object-fit:cover}
+.z80qty{display:flex;gap:10px;align-items:center;margin-top:10px;flex-wrap:wrap}.z80qty button{min-width:38px}
+.z80add{width:100%;margin-top:7px;border:1px solid #8b20ff;background:#21132f;color:#fff;border-radius:14px;min-height:36px;font-size:12px}
+.z80add.on{background:#47205e}
+html body .zyra-market-cart i:empty{display:none}
+</style>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><linearGradient id="z80grad" gradientUnits="userSpaceOnUse" x1="1" y1="20" x2="23" y2="4"><stop offset="0" stop-color="#19b8ff"/><stop offset="1" stop-color="#f50cf5"/></linearGradient></defs></svg>
+<script id="zyra-v680-js">
+(function(){
+ const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
+ const say=t=>window.toast?.(t),api=(u,m,d)=>window.socialRequest(u,m,d);
+ const btn=(to,c,t,fn)=>{const b=el('button',c,t);b.type='button';b.onclick=async()=>{b.disabled=true;try{await fn(b)}catch(e){say(e.message)}b.disabled=false};to.append(b);return b};
+ const screen=title=>{document.querySelector('.z80s')?.remove();const s=el('div','z80s'),top=el('div','z80top'),body=el('div');btn(top,'','‹',()=>s.remove()).setAttribute('aria-label','Voltar');top.append(el('b','',title));s.append(top,body);document.body.append(s);return body};
+ const heart='<svg class="z80h" viewBox="0 0 24 24"><path d="M12 21L3.5 12.5C1.5 10.5 1.5 7 3.5 5s6-2 8.5 1.5C14.5 3 18.5 3 20.5 5s2 5.5 0 7.5z"/></svg>';
+
+ /* ---------- centro de recomendações ---------- */
+ async function recs(p){
+  const body=screen('Recomendações');
+  const open=new Set();
+  const load=async()=>{
+   const d=await api('/api/social/recs?id='+p.id);
+   const post=async x=>{await api('/api/social/recs','POST',{page_id:p.id,...x});await load()};
+   const sum=el('div','z80c');
+   if(d.total)sum.append(el('div','z80pct',d.percent+'%'),el('div','',(d.percent>=50?'recomendam ':'de quem avaliou recomenda ')+d.name),el('div','z80m',d.total+(d.total>1?' recomendações':' recomendação')));
+   else sum.append(el('b','',d.name),el('p','','Ainda não há recomendações.'));
+   const nodes=[sum];
+   if(!d.owner){
+    const mine=d.items.find(i=>i.mine),c=el('div','z80c'),ask=el('div','z80qty'),form=el('div');
+    c.append(el('b','',mine?'A sua recomendação está publicada':'Recomenda '+d.name+'?'),ask,form);
+    const write=(yes,yb,nb)=>{yb.classList.toggle('on',yes);nb.classList.toggle('on',!yes);const t=el('textarea');t.rows=4;t.maxLength=500;t.placeholder=yes?'Conte o que mais gostou…':'O que pode melhorar?';if(mine)t.value=mine.text;form.replaceChildren(t);const q=el('div','z80qty');form.append(q);btn(q,'z80p',mine?'Atualizar':'Publicar',()=>post({action:'publish',recommend:yes,text:t.value}))};
+    const y=btn(ask,'z80b','👍 Sim',()=>write(true,y,n)),n=btn(ask,'z80b','👎 Não',()=>write(false,y,n));
+    if(mine)btn(ask,'z80b','Apagar',async()=>{if(confirm('Apagar a sua recomendação?'))await post({action:'remove'})});
+    nodes.push(c);
+   }
+   d.items.forEach(v=>{
+    const c=el('div','z80c'),head=el('div','z80row'),av=el('i','z80av',v.avatar?'':v.name[0].toUpperCase()),who=el('div');
+    if(v.avatar)av.style.backgroundImage='url("'+v.avatar.replace(/"/g,'%22')+'")';
+    who.append(el('b','',v.name+(v.yes?' recomenda ':' não recomenda ')+d.name),el('div','z80m',(v.yes?'👍':'👎')+(v.ago?' '+v.ago:'')));
+    head.append(av,who);c.append(head);if(v.text)c.append(el('p','',v.text));
+    const acts=el('div','z80acts'),box=el('div');box.hidden=!open.has(v.author_id);
+    const like=btn(acts,v.liked?'on':'',v.likes?' '+v.likes:'',()=>post({action:'like',author_id:v.author_id}));like.insertAdjacentHTML('afterbegin',heart);like.setAttribute('aria-label','Gostar');
+    btn(acts,'','💬 '+(v.comments.length||'Comentar'),()=>{box.hidden=!box.hidden;box.hidden?open.delete(v.author_id):open.add(v.author_id)});
+    v.comments.forEach(m=>{const x=el('div','z80com');x.append(el('b','',m.name),el('div','',m.body),el('div','z80m',m.ago));box.append(x)});
+    const t=el('input');t.placeholder='Comentário…';t.maxLength=500;box.append(t);const q=el('div','z80qty');box.append(q);
+    btn(q,'z80p','Enviar',async()=>{if(t.value.trim()){open.add(v.author_id);await post({action:'comment',author_id:v.author_id,body:t.value})}});
+    c.append(acts,box);nodes.push(c);
+   });
+   body.replaceChildren(...nodes);
+  };
+  try{await load()}catch(e){body.replaceChildren(el('p','',e.message))}
+ }
+ if(window.z10)window.z10.reviews=async(box,p)=>recs(p);
+
+ /* ---------- carrinho do Marketplace ---------- */
+ const key=()=>'zyra_cart_'+(window.currentUser?.id||(typeof currentUser!=='undefined'&&currentUser?.id)||0);
+ let memory=null;
+ const cart=()=>{try{return JSON.parse(localStorage.getItem(key())||'[]')}catch(e){return memory||[]}};
+ const save=list=>{memory=list;try{localStorage.setItem(key(),JSON.stringify(list))}catch(e){}paint()};
+ function paint(){
+  const list=cart(),n=list.reduce((a,i)=>a+i.qty,0);
+  document.querySelectorAll('.zyra-market-cart').forEach(b=>{if(b.hasAttribute('onclick'))b.removeAttribute('onclick');let i=b.querySelector('i');if(!i){i=el('i');b.append(i)}const t=n?String(n>99?'+99':n):'';if(i.textContent!==t)i.textContent=t;if(n)i.style.removeProperty('display');else i.style.setProperty('display','none','important');if(b.getAttribute('aria-label')!=='Carrinho'){b.setAttribute('aria-label','Carrinho');b.title='Carrinho'}});
+  document.querySelectorAll('.zyra-market-product').forEach(card=>{
+   const contact=card.querySelector('[onclick*="zyraMarketContact("]'),id=Number(contact?.getAttribute('onclick').match(/zyraMarketContact\((\d+)/)?.[1]);if(!id||contact.disabled)return;
+   let b=card.querySelector('.z80add');
+   if(!b){b=el('button','z80add');b.type='button';b.onclick=e=>{e.stopPropagation();const l=cart();if(l.some(i=>i.id===id)){openCart();return}l.push({id,qty:1});save(l);say('Adicionado ao carrinho.')};card.querySelector('.zyra-market-product-body')?.append(b)}
+   const inside=list.some(i=>i.id===id),text=inside?'✓ No carrinho':'+ Carrinho';if(b.textContent!==text){b.textContent=text;b.classList.toggle('on',inside)}
+  });
+ }
+ async function openCart(){
+  const body=screen('O meu carrinho');
+  try{
+   const all=(await api('/api/social/market')).listings||[];
+   const render=()=>{
+    const list=cart(),totals={},nodes=[];
+    list.forEach(item=>{
+     const x=all.find(v=>Number(v.id)===item.id),c=el('div','z80c'),row=el('div','z80row'),info=el('div');
+     if(!x){c.append(el('p','','Este produto já não está disponível.'));btn(c,'z80b','Remover',()=>{save(cart().filter(i=>i.id!==item.id));render()});nodes.push(c);return}
+     const src=x.image||x.photo||'';if(src){const im=el('img','z80ph');im.src=src;im.alt='';row.append(im)}
+     const price=Number(x.price||0),cur=x.currency||'AOA';totals[cur]=(totals[cur]||0)+price*item.qty;
+     info.append(el('b','',x.title),el('div','',price.toLocaleString('pt-PT')+' '+cur),el('div','z80m',x.location||''));row.append(info);c.append(row);
+     const q=el('div','z80qty'),qty=d=>{save(cart().map(i=>i.id===item.id?{...i,qty:Math.max(1,Math.min(99,i.qty+d))}:i));render()};
+     btn(q,'z80b','−',()=>qty(-1));q.append(el('b','',item.qty));btn(q,'z80b','+',()=>qty(1));
+     btn(q,'z80b','Remover',()=>{save(cart().filter(i=>i.id!==item.id));render()});
+     btn(q,'z80p','Contactar vendedor',async()=>{const text=prompt('Mensagem ao vendedor:','Olá! Quero comprar '+item.qty+' × '+x.title+'. Ainda está disponível?');if(!text)return;await api('/api/social/market/contact','POST',{listing_id:item.id,text});say('Mensagem enviada ao vendedor.')});
+     c.append(q);nodes.push(c);
+    });
+    if(!list.length)nodes.push(el('div','z80c','O carrinho está vazio. Toque em “+ Carrinho” num produto para o guardar aqui.'));
+    else if(Object.keys(totals).length){const t=el('div','z80c');t.append(el('div','z80m','Total'),...Object.entries(totals).map(([c,v])=>el('div','z80pct',v.toLocaleString('pt-PT')+' '+c)));nodes.push(t)}
+    body.replaceChildren(...nodes);
+   };
+   render();
+  }catch(e){body.replaceChildren(el('p','',e.message))}
+ }
+ window.addEventListener('click',e=>{if(!e.target.closest?.('.zyra-market-cart'))return;e.preventDefault();e.stopImmediatePropagation();openCart()},true);
+
+ /* ---------- ícone de Grupos ---------- */
+ const group='<svg class="z80g" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="7" r="3.6"/><path d="M6 20v-3.500a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4V20z"/><circle cx="4.300" cy="10" r="2.300"/><path d="M4.500 19H1v-2.500a3 3 0 0 1 3.500-3"/><circle cx="19.700" cy="10" r="2.300"/><path d="M19.500 19H23v-2.500a3 3 0 0 0-3.500-3"/></svg>';
+ function icons(){
+  document.querySelectorAll('h2,h3,button,b,span,a').forEach(n=>{
+   const t=[...n.childNodes].find(c=>c.nodeType===3&&c.nodeValue.includes('👥'));if(!t||!/grupo/i.test(n.textContent))return;
+   t.nodeValue=t.nodeValue.replace(/👥\s*/,'');const s=el('span');s.innerHTML=group;t.before(s);
+  });
+  document.querySelectorAll('[onclick="go(\'groups\')"] .ico').forEach(i=>{if(!i.querySelector('.z80g'))i.innerHTML=group});
+ }
+ let timer=0;const run=()=>{timer=0;icons();paint()};
+ new MutationObserver(()=>{if(!timer)timer=setTimeout(run,200)}).observe(document.body,{childList:true,subtree:true});run();
+})();
+</script>
+"""
+HTML = HTML.replace('</body></html>', _Z80_UI + '</body></html>', 1)
+
 if __name__ == "__main__":
     init_db()
-    print("\\nZYRA V5.23.95 iniciada!")
+    print("\\nZYRA V5.23.97 iniciada!")
     print("Base de dados:", DB_PATH)
     print(f"Servidor pronto em {HOST}:{PORT}")
-    print("V5.23.95: perfil, Loops no Feed, comentários, SMS das Páginas e Painel atualizados.")
+    print("V5.23.97: recomendações, carrinho, verificação, ícones e comentários.")
     print("NOTA: mantém um Volume persistente no Railway para preservar a base de dados.")
     try:
         ThreadingHTTPServer((HOST, PORT), ZYRAHandler).serve_forever()
