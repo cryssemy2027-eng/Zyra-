@@ -13893,6 +13893,27 @@ _ZX_UI=r"""<style id="zx-css">
 .zx-sheet button{display:flex;align-items:center;gap:12px;width:100%;margin-top:8px;padding:11px;border-radius:14px;border:1px solid #49245f;background:#1a1025;color:#fff;text-align:left}
 .zx-sheet svg{width:28px;height:28px;flex:none;fill:none;stroke:#e06bff;stroke-width:2;filter:drop-shadow(0 0 4px #c04dff)}
 .zx-bar{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;margin-top:8px;color:#fff}.zx-bar button{background:#1a1025;border:1px solid #60317a;border-radius:14px;color:#fff;padding:7px 9px;font-size:18px}.zx-bar button.on{box-shadow:0 0 10px #c04dff;border-color:#e06bff}
+#viewModal:has(#zyraStoryViewerBox){padding:0}
+#viewModal .modal:has(#zyraStoryViewerBox){width:100%;max-width:520px;height:100dvh;max-height:100dvh;margin:0 auto;padding:0;border:0;border-radius:0;overflow:hidden}
+#zyraStoryViewerBox{position:relative;height:100dvh;background:linear-gradient(#1a0730,#08030f);color:#fff;overflow:hidden}
+#zyraStoryViewerBox .story-progress,#zyraStoryViewerBox>h1,#zyraStoryViewerBox>h2{display:none}
+#zyraStoryContent{position:absolute;inset:0;margin:0;display:flex;align-items:center;justify-content:center}
+#zyraStoryContent img{width:100%;height:100%;max-height:none;object-fit:cover;border-radius:0}
+#zyraStoryContent .story-view-text{position:absolute;left:18px;right:18px;bottom:150px;text-align:center;font-size:22px;white-space:pre-line;text-shadow:0 0 8px #000,0 0 14px #9b00ff;background:none}
+#zxSeg{position:absolute;z-index:3;top:calc(8px + env(safe-area-inset-top));left:10px;right:10px;display:flex;gap:5px}#zxSeg i{flex:1;height:3px;border-radius:3px;background:#ffffff40}#zxSeg i.on{background:linear-gradient(90deg,#8b2cff,#e52ac5);box-shadow:0 0 6px #c04dff}
+#zyraStoryViewerBox .story-view-head{position:absolute;z-index:3;top:calc(18px + env(safe-area-inset-top));left:12px;right:12px;display:flex;justify-content:space-between;align-items:center}
+#zyraStoryAuthor{display:flex;align-items:center;gap:9px;text-shadow:0 0 5px #000}#zyraStoryAuthor small{opacity:.75;font-weight:400}
+.zx-av{width:42px;height:42px;border-radius:50%;object-fit:cover;display:grid;place-items:center;background:#4b1470;outline:2px solid #e52ac5;outline-offset:2px;box-shadow:0 0 12px #c04dff}
+#zyraStoryClose{background:none!important;border:0!important;box-shadow:none!important;color:#fff;font-size:24px}
+#zyraStoryViewerBox .modalactions{position:absolute;z-index:2;inset:90px 0 150px;display:flex;margin:0;padding:0}
+#zyraStoryViewerBox .modalactions button{flex:1;opacity:0;margin:0}
+#zxBar{position:absolute;z-index:4;left:0;right:0;bottom:0;margin:0;padding:40px 12px calc(14px + env(safe-area-inset-bottom));align-items:center;flex-wrap:wrap;justify-content:flex-start;background:linear-gradient(transparent,#12041ff2 55%)}
+.zx-emojis{display:flex;width:100%;justify-content:space-between}.zx-emojis[hidden]{display:none}
+#zxBar .zx-reply{flex:1;min-width:0;padding:13px 16px;border-radius:30px;border:1px solid #c04dff;background:#14091fcc;color:#fff;box-shadow:0 0 8px #9b00ff88}
+#zxBar .zx-round,#zxBar .zx-send{width:48px;height:48px;border-radius:50%;padding:0;font-size:22px}#zxBar .zx-send{background:linear-gradient(135deg,#8b2cff,#e52ac5);box-shadow:0 0 14px #c04dff;border:0}
+#zxBar .zx-eye{display:flex;align-items:center;gap:8px;border-radius:30px;padding:10px 16px;border-color:#c04dff;box-shadow:0 0 14px #9b00ff}
+.zx-eye svg{width:28px;height:28px;fill:none;stroke:#f08cff;stroke-width:2;filter:drop-shadow(0 0 5px #e52ac5)}
+#zxWho{max-height:50dvh;overflow:auto}
 </style><script id="zx-js">(function(){
 const icon=d=>'<svg viewBox="0 0 24 24">'+d+'</svg>';
 const rules=[['public','Público','Qualquer pessoa pode comentar','<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/>'],
@@ -13918,17 +13939,36 @@ function paint(){
 }
 async function load(){if(!window.currentUser&&typeof currentUser!=='undefined'&&!currentUser)return;try{rings=(await old('/api/social/rings')).rings;paint()}catch(e){}}
 let last='';
+const eye='<svg viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+const make=(tag,cls,text)=>{const e=document.createElement(tag);e.className=cls||'';if(text)e.textContent=text;return e};
+const ago=t=>{const m=Math.max(1,Math.round((Date.now()/1000-t)/60));return m<60?'há '+m+' min':'há '+Math.round(m/60)+' h'};
 async function viewer(){
  const c=document.getElementById('zyraStoryContent');if(!c||!c.closest('.show'))return;
  const src=c.querySelector('img')?.getAttribute('src')||'',text=c.querySelector('.story-view-text')?.textContent||'',key=src+'|'+text;
- if(key===last&&document.getElementById('zxBar'))return;last=key;document.getElementById('zxBar')?.remove();
- const bar=document.createElement('div');bar.id='zxBar';bar.className='zx-bar';c.after(bar);
- const st=(await old('/api/social/stories')).stories.find(s=>(s.media_data||'')===src&&(!s.body||s.body===text));if(!st)return;
- const info=await old('/api/social/story/info?id='+st.id);
- const btn=(t,f)=>{const b=document.createElement('button');b.type='button';b.textContent=t;b.onclick=()=>f(b).catch(e=>window.toast?.(e.message));bar.append(b);return b};
- if(info.mine){const p=document.createElement('small');p.textContent='👁 '+info.viewers.length+' visualizações'+(info.viewers.length?': '+info.viewers.join(', '):'');bar.append(p);return}
- ['❤️','👍','😂','🤗','😮','😢','😡'].forEach(r=>{const b=btn(r,async()=>{await old('/api/social/story/react','POST',{story_id:st.id,reaction:r});bar.querySelectorAll('button').forEach(x=>x.classList.remove('on'));b.classList.add('on')});if(info.reaction===r)b.classList.add('on')});
- if(info.share)btn('🔁 Republicar',async()=>{await old('/api/social/story/share','POST',{story_id:st.id});window.toast?.('Republicado na tua história.');window.loadZYRAStories?.()});
+ if(key===last&&document.getElementById('zxBar'))return;last=key;
+ document.querySelectorAll('#zxBar,#zxSeg,#zxWho').forEach(e=>e.remove());
+ const bar=make('div','zx-bar');bar.id='zxBar';c.after(bar);
+ const all=(await old('/api/social/stories')).stories;
+ const st=all.find(s=>(s.media_data||'')===src&&(!s.body||s.body===text));if(!st)return;
+ const info=await old('/api/social/story/info?id='+st.id);if(key!==last)return;
+ const mine=all.filter(s=>s.user_id===st.user_id&&s.page_id===st.page_id).sort((a,b)=>a.created_at-b.created_at);
+ const seg=make('div');seg.id='zxSeg';const now=mine.findIndex(s=>s.id===st.id);mine.forEach((s,i)=>seg.append(make('i',i<=now?'on':'')));c.before(seg);
+ const who=document.getElementById('zyraStoryAuthor');who.textContent='';
+ const av=make(st.avatar?'img':'span','zx-av',st.avatar?'':(st.name||'Z')[0].toUpperCase());if(st.avatar)av.src=st.avatar;
+ who.append(av,make('span','',st.name),make('small','',ago(st.created_at)));
+ document.getElementById('zyraStoryClose').textContent='✕';
+ const run=f=>f().catch(e=>window.toast?.(e.message));
+ const btn=(parent,label,cls,f)=>{const b=make('button',cls,label);b.type='button';b.onclick=()=>run(async()=>f(b));parent.append(b);return b};
+ if(info.mine){
+  const b=btn(bar,'','zx-eye',()=>{const w=document.getElementById('zxWho');if(w)return w.remove();const list=make('div','zx-sheet');list.id='zxWho';list.append(make('b','','Quem viu'));(info.viewers.length?info.viewers:['Ainda ninguém viu.']).forEach(n=>list.append(make('p','',n)));btn(list,'Fechar','',()=>list.remove());c.parentElement.append(list)});
+  b.innerHTML=eye;b.append(make('span','',String(info.viewers.length)));return}
+ const row=make('div','zx-emojis');row.hidden=true;
+ const react=r=>old('/api/social/story/react','POST',{story_id:st.id,reaction:r}).then(()=>{heart.textContent=r;heart.classList.add('on');row.hidden=true});
+ ['❤️','👍','😂','🤗','😮','😢','😡'].forEach(r=>btn(row,r,'',()=>react(r)));
+ if(info.share)btn(row,'🔁','',async()=>{await old('/api/social/story/share','POST',{story_id:st.id});window.toast?.('Republicado na tua história.');window.loadZYRAStories?.()});
+ const input=make('input','zx-reply');input.placeholder='Responder a '+st.name+'…';input.maxLength=500;bar.append(row,input);
+ const heart=btn(bar,info.reaction||'♡','zx-round'+(info.reaction?' on':''),()=>{row.hidden=!row.hidden});
+ btn(bar,'➤','zx-send',async()=>{const t=input.value.trim();if(!t)return;await old('/api/social/messages','POST',{user_id:st.user_id,text:'Resposta à tua história: '+t});input.value='';window.toast?.('Resposta enviada.')});
 }
 setInterval(load,30000);setInterval(paint,2000);setInterval(()=>viewer().catch(()=>{}),800);setTimeout(load,1500);
 })();</script>"""
