@@ -5126,7 +5126,7 @@ HTML = HTML.replace('</body></html>', r"""
       const items=Array.isArray(response.stories)?response.stories:[];
       const byUser=new Map();
       items.forEach(st=>{const id=Number(st.user_id);if(!byUser.has(id))byUser.set(id,[]);byUser.get(id).push(st)});
-      storyGroups=Array.from(byUser.entries()).map(([uid,stories])=>({uid,stories:stories.sort((a,b)=>Number(a.created_at)-Number(b.created_at)),name:stories[0].name||'Membro ZYRA',avatar:stories[0].avatar||'',own:(Number(currentUser?.id)===uid||Number(stories[0]?.page_id||0)===(Number(localStorage.getItem('zyra_active_page_id')||0)||0)),unseen:stories.some(x=>!x.viewed)}));
+      storyGroups=Array.from(byUser.entries()).map(([uid,stories])=>({uid,stories:stories.sort((a,b)=>Number(a.created_at)-Number(b.created_at)),name:stories[0].name||'Membro ZYRA',avatar:stories[0].avatar||'',own:stories[0]?.page_id?Number(stories[0].page_id)===Number(localStorage.getItem('zyra_active_page_id')||0):Number(currentUser?.id)===uid,unseen:stories.some(x=>!x.viewed)}));
       storyGroups.sort((a,b)=>Number(b.own)-Number(a.own));
       rail.replaceChildren();
       const add=document.createElement('button');add.type='button';add.className='story story-add';add.innerHTML='<span class="add-circle">＋</span><strong>Adicionar história</strong>';add.onclick=openStoryCreate;rail.appendChild(add);
@@ -5152,7 +5152,7 @@ HTML = HTML.replace('</body></html>', r"""
     storyGroupIndex=groupIndex;storyItemIndex=itemIndex;const g=storyGroups[groupIndex];if(!g)return;
     const box=ensureStoryViewer();if(!box)return;
     const st=g.stories[itemIndex];if(!st)return;
-    const content=$z('zyraStoryContent');content.replaceChildren();
+    const content=$z('zyraStoryContent');content.replaceChildren();document.querySelectorAll('#zxBar,#zxSeg,#zxWho').forEach(e=>e.remove());
     $z('zyraStoryAuthor').textContent=g.name+(g.own?' · A tua história':'');
     $z('zyraStoryProgress').style.width=((itemIndex+1)/g.stories.length*100)+'%';
     if(st.media_data){const im=document.createElement('img');im.src=st.media_data;im.alt='Fotografia da história';content.appendChild(im)}
@@ -13914,6 +13914,7 @@ _ZX_UI=r"""<style id="zx-css">
 #zxBar .zx-eye{display:flex;align-items:center;gap:8px;border-radius:30px;padding:10px 16px;border-color:#c04dff;box-shadow:0 0 14px #9b00ff}
 .zx-eye svg{width:28px;height:28px;fill:none;stroke:#f08cff;stroke-width:2;filter:drop-shadow(0 0 5px #e52ac5)}
 #zxWho{max-height:50dvh;overflow:auto}
+.zx-mark{width:100%;letter-spacing:3px;font-size:15px;text-shadow:0 0 6px #000}.zx-mark b{font-size:22px;color:#e52ac5;text-shadow:0 0 10px #c04dff}
 </style><script id="zx-js">(function(){
 const icon=d=>'<svg viewBox="0 0 24 24">'+d+'</svg>';
 const rules=[['public','Público','Qualquer pessoa pode comentar','<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/>'],
@@ -13947,10 +13948,10 @@ async function viewer(){
  const src=c.querySelector('img')?.getAttribute('src')||'',text=c.querySelector('.story-view-text')?.textContent||'',key=src+'|'+text;
  if(key===last&&document.getElementById('zxBar'))return;last=key;
  document.querySelectorAll('#zxBar,#zxSeg,#zxWho').forEach(e=>e.remove());
- const bar=make('div','zx-bar');bar.id='zxBar';c.after(bar);
+ const bar=make('div','zx-bar');bar.id='zxBar';c.after(bar);const mark=make('div','zx-mark');mark.innerHTML='<b>Z</b> Z Y R A';bar.append(mark);
  const all=(await old('/api/social/stories')).stories;
  const st=all.find(s=>(s.media_data||'')===src&&(!s.body||s.body===text));if(!st)return;
- const info=await old('/api/social/story/info?id='+st.id);if(key!==last)return;
+ const info=await old('/api/social/story/info?id='+st.id);if(!bar.isConnected)return;
  const mine=all.filter(s=>s.user_id===st.user_id&&s.page_id===st.page_id).sort((a,b)=>a.created_at-b.created_at);
  const seg=make('div');seg.id='zxSeg';const now=mine.findIndex(s=>s.id===st.id);mine.forEach((s,i)=>seg.append(make('i',i<=now?'on':'')));c.before(seg);
  const who=document.getElementById('zyraStoryAuthor');who.textContent='';
