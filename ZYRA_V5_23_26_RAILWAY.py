@@ -13830,7 +13830,12 @@ def _zx_get(self):
         react=db.execute('SELECT reaction FROM zx_story_react WHERE story_id=? AND user_id=?',(st['id'],user['id'])).fetchone()
         viewers=[]
         if mine: viewers=[(r[0]+' '+(r[1] or '')).strip() for r in db.execute('SELECT u.name,x.reaction FROM social_story_views v JOIN auth_users u ON u.id=v.user_id LEFT JOIN zx_story_react x ON x.story_id=v.story_id AND x.user_id=v.user_id WHERE v.story_id=? AND v.user_id<>?',(st['id'],user['id']))]
-        self.send_json(200,{'mine':mine,'viewers':viewers,'reaction':react[0] if react else '','share':bool(not mine and st['audience']=='public' and share and share[0])})
+        people=[]
+        if mine:
+            _zxm_table(db)
+            for r in db.execute('SELECT v.user_id,x.reaction FROM social_story_views v LEFT JOIN zx_story_react x ON x.story_id=v.story_id AND x.user_id=v.user_id WHERE v.story_id=? AND v.user_id<>? ORDER BY (x.reaction IS NULL),v.viewed_at DESC',(st['id'],user['id'])).fetchall():
+                people.append({**_zxm_card(db,user['id'],r['user_id']),'reaction':r['reaction'] or ''})
+        self.send_json(200,{'people':people,'mine':mine,'viewers':viewers,'reaction':react[0] if react else '','share':bool(not mine and st['audience']=='public' and share and share[0])})
 
 def _zx_post(self):
     path=self.path.split('?')[0]
@@ -13890,7 +13895,15 @@ ZYRAHandler.do_GET,ZYRAHandler.do_POST=_zx_get,_zx_post
 
 
 # ===== Interações de story: conversa temporária, apagada quando o estado expira =====
+def _zxm_card(db,viewer,other):
+    u=db.execute('SELECT u.name,st.state_json,p.last_seen FROM auth_users u LEFT JOIN user_states st ON st.user_id=u.id LEFT JOIN user_presence p ON p.user_id=u.id WHERE u.id=?',(other,)).fetchone()
+    try: avatar=json.loads(u['state_json'] or '{}').get('avatar','')
+    except (ValueError,AttributeError): avatar=''
+    st=db.execute('SELECT s.id,s.audience FROM social_stories s WHERE s.user_id=:o AND s.page_id IS NULL AND s.expires_at>:now AND '+_ZX_SEE+' ORDER BY s.created_at LIMIT 1',{'o':other,'u':viewer,'now':time.time()}).fetchone()
+    return {'id':other,'name':u['name'],'avatar':avatar,'online':bool(u['last_seen'] and time.time()-float(u['last_seen'])<90),'story_id':st['id'] if st else 0,'public':bool(st and st['audience']=='public')}
+
 def _zxm_table(db):
+    db.execute('CREATE TABLE IF NOT EXISTS zx_story_read(story_id INTEGER, peer_id INTEGER, user_id INTEGER, last_id INTEGER, PRIMARY KEY(story_id,peer_id,user_id))')
     db.execute('CREATE TABLE IF NOT EXISTS zx_story_msg(id INTEGER PRIMARY KEY AUTOINCREMENT, story_id INTEGER, peer_id INTEGER, sender_id INTEGER, body TEXT, created_at REAL)')
     db.execute('DELETE FROM zx_story_msg WHERE story_id NOT IN (SELECT id FROM social_stories WHERE expires_at>?)',(time.time(),))
 
@@ -13910,13 +13923,18 @@ def _zxm_get(self):
             if not n: self.send_json(404,{'error':'Este estado já expirou.'}); return
             self.send_json(200,{'story_id':n['entity_id'],'peer_id':n['actor_id'] if n['owner']==uid else uid}); return
         if url.path.endswith('threads'):
-            rows=db.execute('SELECT m.story_id,m.peer_id,s.user_id owner,p.name peer_name,o.name owner_name,m.body FROM zx_story_msg m JOIN social_stories s ON s.id=m.story_id JOIN auth_users p ON p.id=m.peer_id JOIN auth_users o ON o.id=s.user_id WHERE m.id IN (SELECT MAX(id) FROM zx_story_msg GROUP BY story_id,peer_id) AND (s.user_id=? OR m.peer_id=?) ORDER BY m.id DESC',(uid,uid)).fetchall()
-            self.send_json(200,{'threads':[{'story_id':r['story_id'],'peer_id':r['peer_id'],'name':r['peer_name'] if r['owner']==uid else r['owner_name'],'last':r['body']} for r in rows]}); return
+            rows=db.execute('SELECT m.story_id,m.peer_id,s.user_id owner,m.body,m.created_at FROM zx_story_msg m JOIN social_stories s ON s.id=m.story_id JOIN auth_users p ON p.id=m.peer_id JOIN auth_users o ON o.id=s.user_id WHERE m.id IN (SELECT MAX(id) FROM zx_story_msg GROUP BY story_id,peer_id) AND (s.user_id=? OR m.peer_id=?) ORDER BY m.id DESC',(uid,uid)).fetchall()
+            threads=[]
+            for r in rows:
+                unread=db.execute('SELECT COUNT(*) FROM zx_story_msg WHERE story_id=? AND peer_id=? AND sender_id<>? AND id>COALESCE((SELECT last_id FROM zx_story_read WHERE story_id=? AND peer_id=? AND user_id=?),0)',(r['story_id'],r['peer_id'],uid,r['story_id'],r['peer_id'],uid)).fetchone()[0]
+                threads.append({'story_id':r['story_id'],'peer_id':r['peer_id'],'last':r['body'],'at':r['created_at'],'unread':unread,'user':_zxm_card(db,uid,r['peer_id'] if r['owner']==uid else r['owner'])})
+            self.send_json(200,{'threads':threads}); return
         sid,peer=num('sid'),num('peer')
         st=db.execute('SELECT user_id FROM social_stories WHERE id=?',(sid,)).fetchone()
         if not st or uid not in (st['user_id'],peer): self.send_json(404,{'error':'Conversa indisponível.'}); return
-        rows=db.execute('SELECT sender_id,body FROM zx_story_msg WHERE story_id=? AND peer_id=? ORDER BY id',(sid,peer)).fetchall()
-        self.send_json(200,{'messages':[{'me':r['sender_id']==uid,'body':r['body']} for r in rows]})
+        rows=db.execute('SELECT id,sender_id,body,created_at FROM zx_story_msg WHERE story_id=? AND peer_id=? ORDER BY id',(sid,peer)).fetchall()
+        if rows: db.execute('INSERT OR REPLACE INTO zx_story_read VALUES(?,?,?,?)',(sid,peer,uid,rows[-1]['id']))
+        self.send_json(200,{'user':_zxm_card(db,uid,peer if st['user_id']==uid else st['user_id']),'messages':[{'me':r['sender_id']==uid,'body':r['body'],'at':r['created_at']} for r in rows]})
 
 def _zxm_post(self):
     if self.path.split('?')[0]!='/api/social/story/msg': return _ZXM_POST(self)
@@ -13996,8 +14014,31 @@ body:has(#viewModal.show #zyraStoryViewerBox) #dbStatus{display:none!important}
 .zx-msgs{flex:1;overflow:auto;display:flex;flex-direction:column;gap:7px;padding:10px 0}
 .zx-msgs p{margin:0;max-width:80%;align-self:flex-start;padding:9px 13px;border-radius:16px;background:#241331;overflow-wrap:anywhere}
 .zx-msgs p.me{align-self:flex-end;background:linear-gradient(135deg,#8b2cff,#b32bd8)}
-.zx-write{flex-wrap:nowrap;align-items:center}.zx-write input{flex:1;min-width:0;padding:13px 16px;border-radius:30px;border:1px solid #c04dff;background:#14091f;color:#fff}
+.zx-write{display:flex;gap:8px;flex-wrap:nowrap;align-items:center}.zx-write input{flex:1;min-width:0;padding:13px 16px;border-radius:30px;border:1px solid #c04dff;background:#14091f;color:#fff}
 #zxInbox{width:100%;margin:0 0 10px;padding:14px;border-radius:16px;border:1px solid #c04dff;background:#1a1025;color:#fff;text-align:left;box-shadow:0 0 10px #9b00ff55}
+#zxWho.zx-views{min-height:45dvh;max-height:75dvh;padding-left:14px;padding-right:14px}
+#zxWho>b{font-size:18px}.zx-count{display:block;color:#cbb8d9;margin:4px 0 12px}
+.zx-row{display:flex;align-items:center;gap:12px;padding:9px 8px;border-radius:18px;cursor:pointer}.zx-row:active{background:#2a1540}
+.zx-who{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}.zx-who b,.zx-who small{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.zx-who small{color:#b9a6c9}
+.zx-sheet .zx-face{position:relative;flex:none;width:54px;height:54px;margin:0;padding:3px;border:2px solid transparent;border-radius:50%;background:none;display:block}
+.zx-face.story-on{border-color:#8b2cff;box-shadow:0 0 8px #8b2cff,0 0 16px #8b2cff,inset 0 0 8px #8b2cff}
+.zx-face.story-on.pub{border-color:#e52ac5;box-shadow:0 0 8px #e52ac5,0 0 16px #e52ac5,inset 0 0 8px #e52ac5}
+.zx-pic{width:100%;height:100%;border-radius:50%;object-fit:cover;display:grid;place-items:center;background:#4b1470;font-weight:700;font-size:19px}
+.zx-face i{position:absolute;right:0;bottom:1px;width:12px;height:12px;border-radius:50%;background:#23d875;border:2px solid #14091f}
+.zx-react{font-size:24px;filter:drop-shadow(0 0 7px #ff1f78)}
+.zx-row>em,.zx-tabs em{font-style:normal;font-size:12px;font-weight:700;background:#f02d55;color:#fff;border-radius:10px;padding:2px 7px}
+#zxWho.zx-full{top:0;height:100dvh;max-height:100dvh;border:0;border-radius:0;display:flex;flex-direction:column;padding-top:calc(14px + env(safe-area-inset-top))}
+.zx-full>.zx-x{align-self:flex-end;margin-bottom:-26px}
+.zx-tabs{display:flex;gap:8px;margin:14px 0 8px;padding-bottom:10px;border-bottom:1px solid #432254}
+.zx-sheet .zx-tabs button{width:auto;margin:0;padding:8px 18px;border:0;background:none;color:#cbb8d9;gap:7px}
+.zx-sheet .zx-tabs button.on{background:#3a1d52;color:#fff;box-shadow:0 0 10px #9b00ff66}
+.zx-list{flex:1;overflow:auto}.zx-none{text-align:center;color:#b9a6c9;margin-top:30px}
+#zxWho.zx-chat>b{display:none}.zx-chat>.zx-x{z-index:1}
+.zx-head{display:flex;align-items:center;gap:4px;border-bottom:1px solid #432254;padding-right:44px;margin-top:8px}.zx-head .zx-row{flex:1;min-width:0}
+.zx-sheet .zx-back{width:auto;margin:0;border:0;background:none;font-size:30px;padding:4px 8px}
+.zx-msg{display:flex;flex-direction:column;align-items:flex-start;gap:3px;margin-bottom:6px}.zx-msg.me{align-items:flex-end}.zx-msg small{color:#a994bb}
+.zx-msgs .zx-msg p{align-self:auto}.zx-msgs .zx-msg.me p{background:linear-gradient(135deg,#8b2cff,#b32bd8)}
+.zx-note{text-align:center;color:#8f7aa3;margin-bottom:8px}
 </style><script id="zx-js">(function(){
 const icon=d=>'<svg viewBox="0 0 24 24">'+d+'</svg>';
 const rules=[['public','Público','Qualquer pessoa pode comentar','<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/>'],
@@ -14025,19 +14066,35 @@ async function load(){if(!window.currentUser&&typeof currentUser!=='undefined'&&
 let last='';
 const plane='<svg viewBox="0 0 24 24"><path d="M21 3L3 10.5l7 3 3 7zM10 13.500l11-10.500"/></svg>';
 function sheet(title,cls){document.getElementById('zxWho')?.remove();const w=make('div','zx-sheet '+(cls||''));w.id='zxWho';const x=make('button','zx-x','✕');x.type='button';x.setAttribute('aria-label','Fechar');x.onclick=()=>w.remove();w.append(x,make('b','',title));document.body.append(w);return w}
-async function viewers(id){try{const i=await old('/api/social/story/info?id='+id),w=sheet('Quem viu · '+i.viewers.length);[...i.viewers].sort((a,b)=>b.includes('❤')-a.includes('❤')).forEach(n=>w.append(make('p','',n)));if(!i.viewers.length)w.append(make('p','','Ainda ninguém viu.'))}catch(e){window.toast?.(e.message)}}
-async function inbox(){try{const r=await old('/api/social/story/threads'),w=sheet('Interações de stories');r.threads.forEach(t=>{const b=make('button');b.type='button';const d=make('span');d.append(make('b','',t.name),make('br'),make('small','',t.last));b.append(d);b.onclick=()=>chat(t.story_id,t.peer_id,t.name);w.append(b)});if(!r.threads.length)w.append(make('p','','Ainda não há respostas.'))}catch(e){window.toast?.(e.message)}}
-function chat(sid,peer,name){const w=sheet(name||'Resposta ao estado','zx-chat'),list=make('div','zx-msgs'),form=make('div','zx-bar zx-write'),input=make('input','zx-reply'),send=make('button','zx-send');
- input.placeholder='Escreve uma resposta…';input.maxLength=500;send.type='button';send.innerHTML=plane;send.setAttribute('aria-label','Enviar');form.append(input,send);w.append(list,make('small','','Esta conversa apaga-se quando o estado expirar.'),form);
- let sig='';const draw=async()=>{if(!w.isConnected)return clearInterval(timer);try{const r=await old('/api/social/story/thread?sid='+sid+'&peer='+peer),n=JSON.stringify(r.messages);if(n===sig)return;sig=n;list.replaceChildren(...r.messages.map(m=>make('p',m.me?'me':'',m.body)));list.scrollTop=list.scrollHeight}catch(e){clearInterval(timer);window.toast?.(e.message)}};
- const timer=setInterval(draw,3000);draw();
+const hour=t=>new Date(t*1000).toLocaleTimeString('pt-PT',{hour:'2-digit',minute:'2-digit'});
+async function openStory(id){document.getElementById('zxWho')?.remove();try{await window.loadZYRAStories?.();window.viewStory(id)}catch(e){window.toast?.(e.message)}}
+function face(u){const f=make('button','zx-face'+(u.story_id?' story-on':'')+(u.public?' pub':''));f.type='button';const pic=make(u.avatar?'img':'span','zx-pic',u.avatar?'':u.name[0].toUpperCase());if(u.avatar){pic.src=u.avatar;pic.alt=''}f.append(pic);if(u.online)f.append(make('i'));
+ f.setAttribute('aria-label',u.story_id?'Ver estado de '+u.name:u.name);f.onclick=e=>{e.stopPropagation();u.story_id?openStory(u.story_id):window.viewUserProfile?.(u.id)};return f}
+function row(u,sub,end,open){const r=make('div','zx-row'),d=make('div','zx-who');d.append(make('b','',u.name),make('small','',sub));r.append(face(u),d);if(end)r.append(end);if(open){r.tabIndex=0;r.onclick=open;r.onkeydown=e=>{if(e.key==='Enter')open()}}return r}
+async function viewers(id){try{const i=await old('/api/social/story/info?id='+id),w=sheet('Quem viu','zx-views'),hearts=i.people.filter(p=>p.reaction).length;
+ w.append(make('small','zx-count',i.people.length+(i.people.length===1?' visualização · ':' visualizações · ')+hearts+' ❤️'));
+ i.people.forEach(u=>w.append(row(u,u.story_id?'Toca na foto para ver o estado':(u.online?'Online':'Viu o teu estado'),u.reaction?make('span','zx-react',u.reaction):null)));
+ if(!i.people.length)w.append(make('p','zx-none','Ainda ninguém viu.'))}catch(e){window.toast?.(e.message)}}
+async function inbox(){try{const r=await old('/api/social/story/threads'),w=sheet('Interações de stories','zx-full'),tabs=make('div','zx-tabs'),list=make('div','zx-list');w.append(tabs,list);
+ const total=r.threads.filter(t=>t.unread).length;
+ const show=only=>{tabs.replaceChildren(...[['Todas',false],['Não lidas',true]].map(([label,v])=>{const b=make('button',v===only?'on':'',label);b.type='button';if(v&&total)b.append(make('em','',String(total)));b.onclick=()=>show(v);return b}));
+  const items=r.threads.filter(t=>!only||t.unread);list.replaceChildren(...items.map(t=>row(t.user,t.last,t.unread?make('em','',t.unread>99?'99+':String(t.unread)):null,()=>chat(t.story_id,t.peer_id))));
+  if(!items.length)list.append(make('p','zx-none',only?'Tudo lido.':'Ainda não há respostas.'))};
+ show(false)}catch(e){window.toast?.(e.message)}}
+function chat(sid,peer){const w=sheet('','zx-full zx-chat'),head=make('div','zx-head'),list=make('div','zx-msgs'),form=make('div','zx-write'),input=make('input'),send=make('button','zx-send');
+ const back=make('button','zx-back','‹');back.type='button';back.setAttribute('aria-label','Voltar');back.onclick=inbox;head.append(back);
+ input.placeholder='Escreve uma resposta…';input.maxLength=500;send.type='button';send.innerHTML=plane;send.setAttribute('aria-label','Enviar');form.append(input,send);w.append(head,list,make('small','zx-note','Esta conversa apaga-se quando o estado expirar.'),form);
+ let sig='',timer=0;const draw=async()=>{if(!w.isConnected)return clearInterval(timer);try{const r=await old('/api/social/story/thread?sid='+sid+'&peer='+peer),n=JSON.stringify(r);if(n===sig)return;sig=n;
+  head.replaceChildren(back,row(r.user,r.user.online?'Online':'Offline'));
+  list.replaceChildren(...r.messages.map(m=>{const box=make('div','zx-msg'+(m.me?' me':''));box.append(make('small','',(m.me?'Tu':r.user.name)+' · '+hour(m.at)),make('p','',m.body));return box}));list.scrollTop=list.scrollHeight}catch(e){clearInterval(timer);window.toast?.(e.message)}};
+ timer=setInterval(draw,3000);draw();
  send.onclick=async()=>{const t=input.value.trim();if(!t||send.disabled)return;send.disabled=true;try{await old('/api/social/story/msg','POST',{story_id:sid,peer_id:peer,text:t});input.value='';await draw()}catch(e){window.toast?.(e.message)}finally{send.disabled=false}};
  input.onkeydown=e=>{if(e.key==='Enter')send.click()}}
 const openOld=window.openNotification;
 window.openNotification=async function(id,actorId,kind){
  if(kind!=='story_reaction'&&kind!=='story_reply')return openOld?.apply(this,arguments);
  try{await old('/api/social/notifications/read','POST',{id});const r=await old('/api/social/story/notification?id='+id);kind==='story_reaction'?viewers(r.story_id):chat(r.story_id,r.peer_id)}catch(e){window.toast?.(e.message)}};
-async function entry(){const list=document.getElementById('chatList');if(!list||!list.offsetParent)return;try{const n=(await old('/api/social/story/threads')).threads.length;let b=document.getElementById('zxInbox');if(!n)return b?.remove();if(!b){b=make('button');b.id='zxInbox';b.type='button';b.onclick=inbox;list.before(b)}b.textContent='Interações de stories · '+n}catch(e){}}
+async function entry(){const list=document.getElementById('chatList');if(!list||!list.offsetParent)return;try{const n=(await old('/api/social/story/threads')).threads.length;let b=document.getElementById('zxInbox');if(!n)return b?.remove();if(!b){b=make('button');b.id='zxInbox';b.type='button';b.onclick=inbox;list.before(b)}const u=(await old('/api/social/story/threads')).threads.filter(t=>t.unread).length;b.textContent='Interações de stories · '+(u?u+' por ler':n)}catch(e){}}
 setInterval(entry,5000);
 const eye='<svg viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
 const make=(tag,cls,text)=>{const e=document.createElement(tag);e.className=cls||'';if(text)e.textContent=text;return e};
