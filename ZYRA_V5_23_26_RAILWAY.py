@@ -11511,7 +11511,9 @@ _Z20_UI = r"""
  let total=0;
  async function count(){try{total=(await api({page_id:page(),count:1})).unread;paint()}catch(e){}}
  function paint(){
-  const bell=[...document.querySelectorAll('[onclick*="alerts"]:not(.tile)')].find(e=>e.getClientRects().length);if(!bell)return;
+  const bell=[...document.querySelectorAll('[data-screen="alerts"],[onclick*="alerts"]:not(.tile)')].find(e=>e.getClientRects().length);if(!bell)return;
+  /* um único contador no sino: o antigo fica sempre escondido */
+  if(!document.getElementById('z20one')){const st=el('style');st.id='z20one';st.textContent='#alertTabBadge{display:none!important}';document.head.append(st)}
   let b=document.getElementById('z20b');if(!b){b=el('span');b.id='z20b'}
   if(b.parentNode!==bell){bell.style.position='relative';bell.append(b)}
   const t=cap(total);if(b.textContent!==t)b.textContent=t;b.style.display=total?'block':'none';
@@ -13603,7 +13605,11 @@ _ZPUSH_UI = r"""
  async function subscribe(){
   const key=(await socialRequest('/api/push/key')).key;
   await navigator.serviceWorker.register('/sw.js');const reg=await navigator.serviceWorker.ready;
-  const sub=await reg.pushManager.getSubscription()||await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:bytes(key)});
+  let old=await reg.pushManager.getSubscription();
+  /* se a chave do servidor mudou, a inscrição antiga deixa de funcionar */
+  const used=old?.options?.applicationServerKey;
+  if(used&&String(new Uint8Array(used))!==String(bytes(key))){await old.unsubscribe();old=null}
+  const sub=old||await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:bytes(key)});
   await socialRequest('/api/push/subscribe','POST',sub.toJSON());
  }
  async function enable(){
@@ -13632,6 +13638,301 @@ _ZPUSH_UI = r"""
 </script>
 """
 HTML = HTML.replace('</body></html>', _ZPUSH_UI + '</body></html>', 1)
+
+
+# ===== Recomendações automáticas (pesquisas + interações) =====
+import unicodedata, collections, urllib.parse, io
+def _zrec_norm(t):
+    return ''.join(c for c in unicodedata.normalize('NFD',str(t or '').lower()) if unicodedata.category(c)!='Mn')
+
+def _zrec_q(db,sql,args=()):
+    try: return db.execute(sql,args).fetchall()
+    except sqlite3.OperationalError: return []
+
+def _zrec_profile(db,uid):
+    db.execute('CREATE TABLE IF NOT EXISTS zrec_searches(user_id INTEGER, term TEXT, created_at REAL, PRIMARY KEY(user_id,term))')
+    terms=[r[0] for r in _zrec_q(db,'SELECT term FROM zrec_searches WHERE user_id=? ORDER BY created_at DESC LIMIT 20',(uid,))]
+    authors,pages,words=collections.Counter(),collections.Counter(),collections.Counter()
+    for table,weight in (('social_likes',2),('social_comments',3),('social_saved_posts',3)):
+        for r in _zrec_q(db,'SELECT p.user_id,p.page_id,p.body FROM %s x JOIN social_posts p ON p.id=x.post_id WHERE x.user_id=? ORDER BY x.created_at DESC LIMIT 100'%table,(uid,)):
+            if r[1]: pages[r[1]]+=weight
+            elif r[0]!=uid: authors[r[0]]+=weight
+            words.update({w for w in re.findall(r'[a-z]{4,}',_zrec_norm(r[2])) if w not in ('para','como','mais','este','esta','esse','essa','isso','aqui','muito','quando','tambem','porque','voce','pela','pelo','http','https')})
+    for table,weight in (('zyra_loop_reactions',2),('zyra_loop_comments',3),('zyra_loop_saves',3)):
+        for r in _zrec_q(db,'SELECT loop_kind,loop_id FROM %s WHERE user_id=? ORDER BY created_at DESC LIMIT 100'%table,(uid,)):
+            page=r[0]=='page'
+            for x in _zrec_q(db,'SELECT %s,caption,title,tags FROM %s WHERE id=?'%(('page_id','zyra_page_loops') if page else ('user_id','social_loops')),(r[1],)):
+                if page: pages[x[0]]+=weight
+                elif x[0]!=uid: authors[x[0]]+=weight
+                words.update(set(re.findall(r'[a-z]{4,}',_zrec_norm(' '.join(str(v or '') for v in tuple(x)[1:])))))
+    for r in _zrec_q(db,'SELECT g.name,g.description FROM social_group_members m JOIN social_groups g ON g.id=m.group_id WHERE m.user_id=?',(uid,)):
+        words.update({w:2 for w in re.findall(r'[a-z]{4,}',_zrec_norm(r[0]+' '+r[1]))})
+    return terms,authors,pages,[w for w,n in words.most_common(20) if n>1]
+
+def _zrec_rank_media(uid,key,items):
+    with connect_db() as db:
+        terms,authors,pages,words=_zrec_profile(db,uid)
+    def score(x):
+        text=' '.join(str(x.get(k) or '') for k in ('caption','title','tags','name','description','category','page_name'))
+        affinity=pages[x.get('page_id')] if x.get('page_id') else (authors[x.get('user_id')] if key=='loops' else 0)
+        return min(affinity,12)+_zrec_match(text,terms,words)
+    # Loops por ver e os seus grupos continuam primeiro
+    first=(lambda x:bool(x.get('seen'))) if key=='loops' else (lambda x:not x.get('joined'))
+    return sorted(items,key=lambda x:(first(x),-score(x)))
+
+def _zrec_creators(uid,term,found):
+    """Junta à pesquisa quem publica sobre o assunto ou usa a tag."""
+    have={u['id'] for u in found}; extra=[]; ids=collections.Counter()
+    with connect_db() as db:
+        for sql in ("SELECT user_id,body FROM social_posts WHERE audience='public' AND page_id IS NULL ORDER BY created_at DESC LIMIT 500",
+                    "SELECT user_id,caption||' '||title||' '||tags FROM social_loops WHERE audience='public' ORDER BY created_at DESC LIMIT 500"):
+            for r in _zrec_q(db,sql):
+                if term in _zrec_norm(r[1]) and r[0]!=uid and r[0] not in have: ids[r[0]]+=1
+        for i,_ in ids.most_common(20):
+            r=db.execute('''SELECT u.id,u.name,
+                EXISTS(SELECT 1 FROM friendships f WHERE (f.user_low=? AND f.user_high=u.id) OR (f.user_high=? AND f.user_low=u.id)) AS is_friend,
+                (SELECT status FROM friend_requests r WHERE r.sender_id=? AND r.receiver_id=u.id) AS sent_status,
+                (SELECT status FROM friend_requests r WHERE r.sender_id=u.id AND r.receiver_id=?) AS received_status,
+                (SELECT state_json FROM user_states s WHERE s.user_id=u.id) AS state
+                FROM auth_users u WHERE u.id=?''',(uid,uid,uid,uid,i)).fetchone()
+            if not r: continue
+            item=dict(r)
+            try: item['avatar']=json.loads(item.pop('state') or '{}').get('avatar','')
+            except (TypeError,ValueError): item['avatar']=''
+            item['online']=False; extra.append(item)
+    return found+extra
+
+def _zrec_match(text,terms,words):
+    text=_zrec_norm(text)
+    return 5*min(3,sum(t in text for t in terms))+min(5,sum(w in text for w in words))
+
+def _zrec_rank_posts(uid,posts):
+    now=time.time()
+    with connect_db() as db:
+        terms,authors,pages,words=_zrec_profile(db,uid)
+        hidden={r[0] for r in _zrec_q(db,'SELECT post_id FROM z15_prefs WHERE user_id=? AND interest<0',(uid,))}
+        scored=[]
+        for item in posts:
+            if item.get('id') in hidden: continue
+            row=db.execute('SELECT p.user_id,p.page_id,p.body,p.created_at,pg.name,pg.category,pg.description FROM social_posts p LEFT JOIN zyra_pages pg ON pg.id=p.page_id WHERE p.id=?',(item.get('id'),)).fetchone()
+            score=0
+            if row:
+                affinity=pages[row[1]] if row[1] else authors[row[0]]
+                score=(min(affinity,12)+_zrec_match(' '.join(str(row[i] or '') for i in (2,4,5,6)),terms,words)
+                       +(3 if item.get('page_following') else 0)+min(int(item.get('likes') or 0),10)*0.2
+                       +8/(1+max(0,now-row[3])/86400))
+            scored.append((score,len(scored),item))
+    scored.sort(key=lambda x:(-x[0],x[1]))
+    return [x[2] for x in scored]
+
+def _zrec_rank_people(uid,key,items):
+    with connect_db() as db:
+        terms,authors,pages,words=_zrec_profile(db,uid)
+        def score(item):
+            i=item.get('id')
+            if key=='pages':
+                rows=_zrec_q(db,"SELECT name||' '||category||' '||description FROM zyra_pages WHERE id=?",(i,))
+                rows+=_zrec_q(db,'SELECT body FROM social_posts WHERE page_id=? ORDER BY created_at DESC LIMIT 20',(i,))
+                base=pages[i]
+            else:
+                rows=_zrec_q(db,"SELECT body FROM social_posts WHERE user_id=? AND page_id IS NULL AND audience='public' ORDER BY created_at DESC LIMIT 20",(i,))
+                base=authors[i]
+            return min(base,12)+_zrec_match(' '.join(str(r[0]) for r in rows),terms,words)
+        return sorted(items,key=score,reverse=True)
+
+_ZREC_PREV_GET=ZYRAHandler.do_GET
+def _zrec_get(self):
+    url=urllib.parse.urlparse(self.path); q=urllib.parse.parse_qs(url.query); route=url.path
+    if route not in ('/api/social/feed','/api/social/loops/feed','/api/social/groups','/api/social/users','/api/social/pages','/api/social/suggestions','/api/social/discover'):
+        return _ZREC_PREV_GET(self)
+    user=self.current_user()
+    if not user or q.get('acting_page_id',['0'])[0] not in ('','0'): return _ZREC_PREV_GET(self)
+    uid=user['id']; term=_zrec_norm(q.get('q',[''])[0]).strip().lstrip('#')[:60]
+    if len(term)>=3:
+        with connect_db() as db:
+            _zrec_profile(db,uid)
+            # a escrita letra a letra não deve guardar pedaços da mesma palavra
+            db.execute('DELETE FROM zrec_searches WHERE user_id=? AND substr(?,1,length(term))=term',(uid,term))
+            db.execute('INSERT OR REPLACE INTO zrec_searches VALUES(?,?,?)',(uid,term,time.time()))
+    try: limit=max(1,min(int(q.get('limit',['30'])[0]),50)); offset=max(0,int(q.get('offset',['0'])[0]))
+    except ValueError: return _ZREC_PREV_GET(self)
+    ranked_feed=route=='/api/social/feed' and offset<50
+    original_path,original_send=self.path,self.send_json
+    def send(status,data,*a,**k):
+        try:
+            if status==200 and isinstance(data,dict):
+                if ranked_feed and 'posts' in data:
+                    data={**data,'posts':_zrec_rank_posts(uid,data['posts'])[offset:offset+limit]}
+                elif route in ('/api/social/loops/feed','/api/social/groups'):
+                    key=route.split('/')[3]
+                    if isinstance(data.get(key),list): data={**data,key:_zrec_rank_media(uid,key,data[key])}
+                elif route=='/api/social/users' and len(term)>=3:
+                    data={**data,'users':_zrec_creators(uid,term,data.get('users',[]))}
+                elif route!='/api/social/feed' and not term:
+                    data={key:(_zrec_rank_people(uid,'pages' if key=='pages' else 'users',v) if key in ('pages','users','suggestions','people') and isinstance(v,list) else v) for key,v in data.items()}
+        except Exception: traceback.print_exc()
+        return original_send(status,data,*a,**k)
+    # ordena as 50 publicações mais recentes antes de dividir em páginas
+    if ranked_feed: self.path=route+'?limit=50&offset=0'
+    self.send_json=send
+    try: return _ZREC_PREV_GET(self)
+    finally: self.path,self.send_json=original_path,original_send
+ZYRAHandler.do_GET=_zrec_get
+
+
+# ===== Círculo dos stories, reações, republicação e "Quem pode comentar" =====
+def _zx_tables(db):
+    db.execute('CREATE TABLE IF NOT EXISTS zx_story_meta(story_id INTEGER PRIMARY KEY, allow_share INTEGER)')
+    db.execute('CREATE TABLE IF NOT EXISTS zx_story_react(story_id INTEGER, user_id INTEGER, reaction TEXT, PRIMARY KEY(story_id,user_id))')
+    db.execute('CREATE TABLE IF NOT EXISTS zx_rule(kind TEXT, id INTEGER, rule TEXT, PRIMARY KEY(kind,id))')
+
+_ZX_SEE="""(s.user_id=:u OR s.audience='public' OR (s.audience='friends' AND EXISTS(SELECT 1 FROM friendships f
+ WHERE (f.user_low=:u AND f.user_high=s.user_id) OR (f.user_high=:u AND f.user_low=s.user_id))))"""
+
+def _zx_allowed(db,kind,item,uid,data):
+    rule=db.execute('SELECT rule FROM zx_rule WHERE kind=? AND id=?',(kind,item)).fetchone()
+    if not rule or rule[0]=='public': return True
+    table,text={'post':('social_posts','body'),'loop':('social_loops','caption'),'pageloop':('zyra_page_loops','caption')}[kind]
+    row=db.execute('SELECT * FROM %s WHERE id=?'%table,(item,)).fetchone()
+    if not row: return True
+    page=row['page_id'] if 'page_id' in row.keys() else None
+    owner=db.execute('SELECT owner_id FROM zyra_pages WHERE id=?',(page,)).fetchone()[0] if page else row['user_id']
+    if uid==owner: return True
+    if rule[0]=='followers':
+        t,a,b,x=('zyra_page_follows','page_id','user_id',page) if page else ('social_follows','target_user_id','follower_id',owner)
+        return bool(db.execute('SELECT 1 FROM %s WHERE %s=? AND %s=? AND created_at<?'%(t,a,b),(x,uid,time.time()-86400)).fetchone())
+    if rule[0]=='following':
+        return bool(db.execute('SELECT 1 FROM social_follows WHERE follower_id=? AND target_user_id=?',(owner,uid)).fetchone())
+    name=db.execute('SELECT name FROM auth_users WHERE id=?',(uid,)).fetchone()[0]
+    return ('@'+name.lower()) in str(row[text]).lower()
+
+_ZX_GET,_ZX_POST=ZYRAHandler.do_GET,ZYRAHandler.do_POST
+def _zx_get(self):
+    url=urllib.parse.urlparse(self.path)
+    if url.path not in ('/api/social/rings','/api/social/story/info'): return _ZX_GET(self)
+    user=self.current_user()
+    if not user: self.send_json(401,{'error':'Inicia sessão para continuar.'}); return
+    with connect_db() as db:
+        _zx_tables(db); a={'u':user['id'],'now':time.time()}
+        if url.path=='/api/social/rings':
+            rings={}
+            for r in db.execute("SELECT s.user_id,s.audience,u.name,st.state_json FROM social_stories s JOIN auth_users u ON u.id=s.user_id LEFT JOIN user_states st ON st.user_id=s.user_id WHERE s.expires_at>:now AND s.page_id IS NULL AND s.audience<>'private' AND "+_ZX_SEE,a):
+                try: avatar=json.loads(r['state_json'] or '{}').get('avatar','')
+                except ValueError: avatar=''
+                old=rings.get(r['user_id'],{})
+                rings[r['user_id']]={'id':r['user_id'],'name':r['name'],'avatar':avatar,'audience':'public' if 'public' in (r['audience'],old.get('audience')) else 'friends'}
+            self.send_json(200,{'rings':list(rings.values())}); return
+        a['id']=urllib.parse.parse_qs(url.query).get('id',['0'])[0]
+        st=db.execute('SELECT s.* FROM social_stories s WHERE s.id=:id AND s.expires_at>:now AND '+_ZX_SEE,a).fetchone()
+        if not st: self.send_json(404,{'error':'História indisponível.'}); return
+        mine=st['user_id']==user['id']
+        share=db.execute('SELECT allow_share FROM zx_story_meta WHERE story_id=?',(st['id'],)).fetchone()
+        react=db.execute('SELECT reaction FROM zx_story_react WHERE story_id=? AND user_id=?',(st['id'],user['id'])).fetchone()
+        viewers=[]
+        if mine: viewers=[(r[0]+' '+(r[1] or '')).strip() for r in db.execute('SELECT u.name,x.reaction FROM social_story_views v JOIN auth_users u ON u.id=v.user_id LEFT JOIN zx_story_react x ON x.story_id=v.story_id AND x.user_id=v.user_id WHERE v.story_id=? AND v.user_id<>?',(st['id'],user['id']))]
+        self.send_json(200,{'mine':mine,'viewers':viewers,'reaction':react[0] if react else '','share':bool(not mine and st['audience']=='public' and share and share[0])})
+
+def _zx_post(self):
+    path=self.path.split('?')[0]
+    creating=path in ('/api/social/posts','/api/social/loops','/api/social/pages/loop','/api/social/stories/create')
+    commenting=path in ('/api/social/comment','/api/social/reply','/api/social/loops/comment','/api/social/loop/comment')
+    own=path in ('/api/social/story/react','/api/social/story/share')
+    if not (creating or commenting or own): return _ZX_POST(self)
+    user=self.current_user()
+    if not user: return _ZX_POST(self)
+    real=self.rfile
+    try:
+        length=int(self.headers.get('Content-Length','0'))
+        if length<=0 or length>MAX_BODY: raise ValueError
+        raw=real.read(length); data=json.loads(raw.decode('utf-8'))
+        if not isinstance(data,dict): raise ValueError
+    except (ValueError,UnicodeDecodeError): self.send_json(400,{'error':'Pedido inválido.'}); return
+    uid=user['id']
+    with connect_db() as db:
+        _zx_tables(db)
+        if own:
+            st=db.execute('SELECT s.* FROM social_stories s WHERE s.id=:id AND s.expires_at>:now AND '+_ZX_SEE,{'u':uid,'id':data.get('story_id'),'now':time.time()}).fetchone()
+            if not st: self.send_json(404,{'error':'História indisponível.'}); return
+            if path.endswith('react'):
+                if data.get('reaction') not in ('❤️','👍','😂','🤗','😮','😢','😡'): self.send_json(400,{'error':'Reação inválida.'}); return
+                db.execute('INSERT OR REPLACE INTO zx_story_react VALUES(?,?,?)',(st['id'],uid,data['reaction']))
+            else:
+                ok=db.execute('SELECT allow_share FROM zx_story_meta WHERE story_id=?',(st['id'],)).fetchone()
+                if st['audience']!='public' or not ok or not ok[0]: self.send_json(403,{'error':'O dono não permite republicar.'}); return
+                name=db.execute('SELECT name FROM auth_users WHERE id=?',(st['user_id'],)).fetchone()[0]
+                db.execute("INSERT INTO social_stories(user_id,body,media_data,media_type,audience,created_at,expires_at) VALUES(?,?,?,?,'friends',?,?)",
+                    (uid,('Republicado de '+name+'\n'+st['body']).strip(),st['media_data'],st['media_type'],time.time(),st['expires_at']))
+            self.send_json(200,{'ok':True}); return
+        if commenting:
+            if 'loop' in path: kind='pageloop' if data.get('kind')=='page' or data.get('loop_kind')=='page' else 'loop'; item=data.get('loop_id')
+            else: kind='post'; item=data.get('post_id')
+            if item and not _zx_allowed(db,kind,item,uid,data):
+                self.send_json(403,{'error':'O autor limitou quem pode comentar nesta publicação.'}); return
+    table={'/api/social/posts':'social_posts','/api/social/loops':'social_loops','/api/social/pages/loop':'zyra_page_loops','/api/social/stories/create':'social_stories'}.get(path)
+    def last():
+        with connect_db() as db:
+            if table=='zyra_page_loops': return db.execute('SELECT MAX(id) FROM zyra_page_loops WHERE page_id=?',(data.get('page_id'),)).fetchone()[0] or 0
+            return db.execute('SELECT MAX(id) FROM %s WHERE user_id=?'%table,(uid,)).fetchone()[0] or 0
+    before=last() if table else 0
+    # devolve o corpo do pedido, que os tratadores seguintes voltam a ler
+    self.rfile=io.BytesIO(raw)
+    try: _ZX_POST(self)
+    finally: self.rfile=real
+    if table and last()>before:
+        with connect_db() as db:
+            if table=='social_stories': db.execute('INSERT OR REPLACE INTO zx_story_meta VALUES(?,?)',(last(),1 if data.get('allow_share') else 0))
+            elif data.get('comment_rule') in ('followers','following','mentioned'):
+                kind={'social_posts':'post','social_loops':'loop','zyra_page_loops':'pageloop'}[table]
+                db.execute('INSERT OR REPLACE INTO zx_rule VALUES(?,?,?)',(kind,last(),data['comment_rule']))
+ZYRAHandler.do_GET,ZYRAHandler.do_POST=_zx_get,_zx_post
+
+_ZX_UI=r"""<style id="zx-css">
+.zx-ring{border-radius:50%!important;outline:3px solid #8b2cff;outline-offset:2px;box-shadow:0 0 10px #8b2cff!important}
+.zx-ring.zx-public{outline-color:#e52ac5;box-shadow:0 0 12px #e52ac5!important}
+.zx-sheet{position:fixed;left:0;right:0;bottom:0;z-index:100000;background:#14091f;color:#fff;border-radius:22px 22px 0 0;border-top:1px solid #c04dff;box-shadow:0 0 22px #9b00ff99;padding:16px 16px calc(16px + env(safe-area-inset-bottom))}
+.zx-sheet button{display:flex;align-items:center;gap:12px;width:100%;margin-top:8px;padding:11px;border-radius:14px;border:1px solid #49245f;background:#1a1025;color:#fff;text-align:left}
+.zx-sheet svg{width:28px;height:28px;flex:none;fill:none;stroke:#e06bff;stroke-width:2;filter:drop-shadow(0 0 4px #c04dff)}
+.zx-bar{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;margin-top:8px;color:#fff}.zx-bar button{background:#1a1025;border:1px solid #60317a;border-radius:14px;color:#fff;padding:7px 9px;font-size:18px}.zx-bar button.on{box-shadow:0 0 10px #c04dff;border-color:#e06bff}
+</style><script id="zx-js">(function(){
+const icon=d=>'<svg viewBox="0 0 24 24">'+d+'</svg>';
+const rules=[['public','Público','Qualquer pessoa pode comentar','<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/>'],
+['followers','Seguidores estabelecidos','Quem segue há mais de 24 horas','<circle cx="9" cy="8" r="4"/><path d="M2 20c0-7 14-7 14 0M19 8v6M16 11h6"/>'],
+['following','Perfis que você segue','Só quem você segue pode comentar','<circle cx="12" cy="12" r="9"/><circle cx="12" cy="10" r="3"/><path d="M6 19c1-5 11-5 12 0"/>'],
+['mentioned','Mencionados por você','Só quem você mencionar com @','<circle cx="12" cy="12" r="4"/><path d="M16 8v5c0 4 5 3 5-1a9 9 0 1 0-4 7"/>']];
+function choose(){return new Promise(done=>{const w=document.createElement('div');w.className='zx-sheet';w.innerHTML='<b>Quem pode comentar?</b>';
+ rules.forEach(r=>{const b=document.createElement('button');b.type='button';b.innerHTML=icon(r[3])+'<span><b>'+r[1]+'</b><br><small>'+r[2]+'</small></span>';b.onclick=()=>{w.remove();done(r[0])};w.append(b)});document.body.append(w)})}
+const old=window.socialRequest;
+window.socialRequest=async function(path,method='GET',data){
+ if(String(method).toUpperCase()==='POST'&&data){
+  if(['/api/social/posts','/api/social/loops','/api/social/pages/loop'].includes(path))data={...data,comment_rule:await choose()};
+  if(path==='/api/social/stories/create')data={...data,allow_share:!!document.getElementById('zxShare')?.checked};
+ }
+ return old.call(this,path,method,data)};
+let rings=[];
+function paint(){
+ document.querySelectorAll('img').forEach(i=>{if(i.closest('#viewModal,.story'))return;const r=rings.find(x=>x.avatar&&i.getAttribute('src')===x.avatar);const box=i.parentElement;
+  if(r&&i.width<180){box.classList.add('zx-ring');box.classList.toggle('zx-public',r.audience==='public')}else if(box.classList.contains('zx-ring'))box.classList.remove('zx-ring','zx-public')});
+ document.querySelectorAll('[onclick*="viewUserProfile("] .avatar').forEach(a=>{const id=+a.closest('[onclick]').getAttribute('onclick').match(/viewUserProfile\((\d+)/)?.[1];const r=rings.find(x=>x.id===id);if(r){a.classList.add('zx-ring');a.classList.toggle('zx-public',r.audience==='public')}});
+ const modal=document.getElementById('storyModal'),actions=modal?.querySelector('.modalactions');
+ if(actions&&!document.getElementById('zxShare')){const l=document.createElement('label');l.innerHTML='<input type="checkbox" id="zxShare"> Permitir republicações (histórias públicas)';actions.before(l)}
+}
+async function load(){if(!window.currentUser&&typeof currentUser!=='undefined'&&!currentUser)return;try{rings=(await old('/api/social/rings')).rings;paint()}catch(e){}}
+let last='';
+async function viewer(){
+ const c=document.getElementById('zyraStoryContent');if(!c||!c.closest('.show'))return;
+ const src=c.querySelector('img')?.getAttribute('src')||'',text=c.querySelector('.story-view-text')?.textContent||'',key=src+'|'+text;
+ if(key===last&&document.getElementById('zxBar'))return;last=key;document.getElementById('zxBar')?.remove();
+ const bar=document.createElement('div');bar.id='zxBar';bar.className='zx-bar';c.after(bar);
+ const st=(await old('/api/social/stories')).stories.find(s=>(s.media_data||'')===src&&(!s.body||s.body===text));if(!st)return;
+ const info=await old('/api/social/story/info?id='+st.id);
+ const btn=(t,f)=>{const b=document.createElement('button');b.type='button';b.textContent=t;b.onclick=()=>f(b).catch(e=>window.toast?.(e.message));bar.append(b);return b};
+ if(info.mine){const p=document.createElement('small');p.textContent='👁 '+info.viewers.length+' visualizações'+(info.viewers.length?': '+info.viewers.join(', '):'');bar.append(p);return}
+ ['❤️','👍','😂','🤗','😮','😢','😡'].forEach(r=>{const b=btn(r,async()=>{await old('/api/social/story/react','POST',{story_id:st.id,reaction:r});bar.querySelectorAll('button').forEach(x=>x.classList.remove('on'));b.classList.add('on')});if(info.reaction===r)b.classList.add('on')});
+ if(info.share)btn('🔁 Republicar',async()=>{await old('/api/social/story/share','POST',{story_id:st.id});window.toast?.('Republicado na tua história.');window.loadZYRAStories?.()});
+}
+setInterval(load,30000);setInterval(paint,2000);setInterval(()=>viewer().catch(()=>{}),800);setTimeout(load,1500);
+})();</script>"""
+HTML=HTML.replace('</body></html>',_ZX_UI+'</body></html>',1)
 
 if __name__ == "__main__":
     init_db()
