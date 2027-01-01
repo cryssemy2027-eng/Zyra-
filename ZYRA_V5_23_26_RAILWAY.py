@@ -13854,8 +13854,8 @@ def _zx_post(self):
             st=db.execute('SELECT s.* FROM social_stories s WHERE s.id=:id AND s.expires_at>:now AND '+_ZX_SEE,{'u':uid,'id':data.get('story_id'),'now':time.time()}).fetchone()
             if not st: self.send_json(404,{'error':'História indisponível.'}); return
             if path.endswith('react'):
-                if data.get('reaction') not in ('❤️','👍','😂','🤗','😮','😢','😡'): self.send_json(400,{'error':'Reação inválida.'}); return
-                db.execute('INSERT OR REPLACE INTO zx_story_react VALUES(?,?,?)',(st['id'],uid,data['reaction']))
+                if data.get('reaction') not in ('','❤️','👍','😂','🤗','😮','😢','😡'): self.send_json(400,{'error':'Reação inválida.'}); return
+                db.execute('INSERT OR REPLACE INTO zx_story_react VALUES(?,?,?)',(st['id'],uid,data['reaction'])) if data['reaction'] else db.execute('DELETE FROM zx_story_react WHERE story_id=? AND user_id=?',(st['id'],uid))
             else:
                 ok=db.execute('SELECT allow_share FROM zx_story_meta WHERE story_id=?',(st['id'],)).fetchone()
                 if st['audience']!='public' or not ok or not ok[0]: self.send_json(403,{'error':'O dono não permite republicar.'}); return
@@ -13915,6 +13915,18 @@ _ZX_UI=r"""<style id="zx-css">
 .zx-eye svg{width:28px;height:28px;fill:none;stroke:#f08cff;stroke-width:2;filter:drop-shadow(0 0 5px #e52ac5)}
 #zxWho{max-height:50dvh;overflow:auto}
 .zx-mark{width:100%;letter-spacing:3px;font-size:15px;text-shadow:0 0 6px #000}.zx-mark b{font-size:22px;color:#e52ac5;text-shadow:0 0 10px #c04dff}
+/* zx: estado entre as faixas, feed fusco por trás */
+#viewModal:has(#zyraStoryViewerBox){background:rgba(10,3,18,.62)!important;backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px)}
+#viewModal .modal:has(#zyraStoryViewerBox),#zyraStoryViewerBox{background:transparent!important;box-shadow:none!important}
+#zyraStoryContent,#zyraStoryViewerBox .modalactions{top:calc(76px + env(safe-area-inset-top))!important;bottom:calc(84px + env(safe-area-inset-bottom))!important}
+#zyraStoryContent{overflow:hidden;border-radius:16px;background:linear-gradient(#1a0730,#08030f);box-shadow:0 0 18px #9b00ff55}
+#zyraStoryContent .story-view-text{bottom:24px}
+#zxBar{display:flex;flex-wrap:nowrap;gap:8px;padding:12px 12px calc(14px + env(safe-area-inset-bottom));background:none}
+#zxBar .zx-round{flex:none;display:grid;place-items:center}
+#zxBar .zx-like svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round}
+#zxBar .zx-like.on svg{fill:#ff1f78;stroke:#ff1f78}
+#zxBar .zx-eye{margin:0 auto}
+body:has(#viewModal.show #zyraStoryViewerBox) #dbStatus{display:none!important}
 </style><script id="zx-js">(function(){
 const icon=d=>'<svg viewBox="0 0 24 24">'+d+'</svg>';
 const rules=[['public','Público','Qualquer pessoa pode comentar','<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/>'],
@@ -13948,7 +13960,7 @@ async function viewer(){
  const src=c.querySelector('img')?.getAttribute('src')||'',text=c.querySelector('.story-view-text')?.textContent||'',key=src+'|'+text;
  if(key===last&&document.getElementById('zxBar'))return;last=key;
  document.querySelectorAll('#zxBar,#zxSeg,#zxWho').forEach(e=>e.remove());
- const bar=make('div','zx-bar');bar.id='zxBar';c.after(bar);const mark=make('div','zx-mark');mark.innerHTML='<b>Z</b> Z Y R A';bar.append(mark);
+ const bar=make('div','zx-bar');bar.id='zxBar';c.after(bar);
  const all=(await old('/api/social/stories')).stories;
  const st=all.find(s=>(s.media_data||'')===src&&(!s.body||s.body===text));if(!st)return;
  const info=await old('/api/social/story/info?id='+st.id);if(!bar.isConnected)return;
@@ -13963,12 +13975,12 @@ async function viewer(){
  if(info.mine){
   const b=btn(bar,'','zx-eye',()=>{const w=document.getElementById('zxWho');if(w)return w.remove();const list=make('div','zx-sheet');list.id='zxWho';list.append(make('b','','Quem viu'));(info.viewers.length?info.viewers:['Ainda ninguém viu.']).forEach(n=>list.append(make('p','',n)));btn(list,'Fechar','',()=>list.remove());c.parentElement.append(list)});
   b.innerHTML=eye;b.append(make('span','',String(info.viewers.length)));return}
- const row=make('div','zx-emojis');row.hidden=true;
- const react=r=>old('/api/social/story/react','POST',{story_id:st.id,reaction:r}).then(()=>{heart.textContent=r;heart.classList.add('on');row.hidden=true});
- ['❤️','👍','😂','🤗','😮','😢','😡'].forEach(r=>btn(row,r,'',()=>react(r)));
- if(info.share)btn(row,'🔁','',async()=>{await old('/api/social/story/share','POST',{story_id:st.id});window.toast?.('Republicado na tua história.');window.loadZYRAStories?.()});
  const input=make('input','zx-reply');input.placeholder='Responder a '+st.name+'…';input.maxLength=500;bar.append(row,input);
- const heart=btn(bar,info.reaction||'♡','zx-round'+(info.reaction?' on':''),()=>{row.hidden=!row.hidden});
+ let liked=!!info.reaction,busy=false;
+ const heart=btn(bar,'','zx-round zx-like',async()=>{if(busy)return;busy=true;try{await old('/api/social/story/react','POST',{story_id:st.id,reaction:liked?'':'❤️'});liked=!liked;draw()}finally{busy=false}});
+ const draw=()=>{heart.classList.toggle('on',liked);heart.setAttribute('aria-pressed',liked);heart.setAttribute('aria-label',liked?'Tirar gosto':'Gosto')};
+ heart.innerHTML='<svg viewBox="0 0 24 24"><path d="M12 21L3.5 12.5C1.5 10.5 1.5 7 3.5 5s6-2 8.5 1.5C14.5 3 18.5 3 20.5 5s2 5.5 0 7.5z"/></svg>';draw();
+ if(info.share)btn(bar,'↗','zx-round',async()=>{await old('/api/social/story/share','POST',{story_id:st.id});window.toast?.('Republicado na tua história.');window.loadZYRAStories?.()}).setAttribute('aria-label','Republicar');
  btn(bar,'➤','zx-send',async()=>{const t=input.value.trim();if(!t)return;await old('/api/social/messages','POST',{user_id:st.user_id,text:'Resposta à tua história: '+t});input.value='';window.toast?.('Resposta enviada.')});
 }
 setInterval(load,30000);setInterval(paint,2000);setInterval(()=>viewer().catch(()=>{}),800);setTimeout(load,1500);
