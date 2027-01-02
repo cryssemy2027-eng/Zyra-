@@ -9494,7 +9494,7 @@ _ZYRA_V590_UI = r"""
   const more=document.createElement('button');more.type='button';more.className='zyra-more';more.textContent='⋯';more.setAttribute('aria-label','Mais opções');rail.appendChild(more);
   const menu=document.createElement('div');menu.className='zyra-loop-v590-menu';menu.hidden=true;
   if(edit&&del){const e=document.createElement('button');e.textContent='✎ Editar Loop';e.setAttribute('onclick',edit.getAttribute('onclick'));const d=document.createElement('button');d.className='danger';d.textContent='⌫ Apagar Loop';d.setAttribute('onclick',del.getAttribute('onclick'));const w=document.createElement('button');w.textContent='Quem pode comentar';w.onclick=()=>window.z27rule(kind,id);menu.append(w,e,d);}
-  else {const r=document.createElement('button');r.textContent='⚑ Denunciar Loop';r.setAttribute('onclick',`reportSocialPost?.(${id})`);menu.append(r);}
+  else {const r=document.createElement('button');r.textContent='⚑ Denunciar Loop';r.setAttribute('onclick',`zyraReportLoop?.(${id},'${kind}')`);menu.append(r);}
   rail.append(menu);more.addEventListener('click',()=>{menu.hidden=!menu.hidden;});
   oldBars.forEach(x=>x.remove());
   const head=$('.posthead',card);head?.querySelector('.dots')?.remove();
@@ -9722,7 +9722,7 @@ _ZYRA_V591_UI = r"""
        const edit=document.createElement('button');edit.textContent='✎ Editar Loop';edit.onclick=()=>window.editZYRALoop585?.(id,kind,captured?.title||'',captured?.caption||'',captured?.tags||'');
        const del=document.createElement('button');del.className='danger';del.textContent='⌫ Apagar Loop';del.onclick=()=>window.deleteZYRALoop585?.(id,kind);const who=document.createElement('button');who.textContent='Quem pode comentar';who.onclick=()=>window.z27rule(kind,id);menu.append(who,edit,del);
      }else{
-       const report=document.createElement('button');report.textContent='⚑ Denunciar Loop';report.onclick=()=>window.reportSocialPost?.(id);menu.append(report);
+       const report=document.createElement('button');report.textContent='⚑ Denunciar Loop';report.onclick=()=>window.zyraReportLoop?.(id,kind);menu.append(report);
      }
      rail.append(menu);more.onclick=()=>{menu.hidden=!menu.hidden};
      card.append(rail);
@@ -11003,7 +11003,7 @@ _Z11_UI = r"""
      item(b,'block','Deixar de seguir',async()=>{await api('/api/social/pages/unfollow','POST',{page_id:p.id});on=false;b.close();draw()})},'z97b z11b')};draw()},
   visitor:async(p,share,panel)=>{const f=(await api(P+'?id='+p.id)).prefs,b=sheet(p.name),url=location.origin+'/#page-'+p.id;
    item(b,'mensagem','Mensagem',()=>{b.close();return inbox(p)});
-   item(b,'flag','Denunciar Página',()=>{const t=sheet('Denunciar '+p.name);['Conta falsa','Conteúdo impróprio','Fraude ou spam','Discurso de ódio','Outro motivo'].forEach(m=>item(t,'flag',m,async()=>{await api(P,'POST',{page_id:p.id,report:m});t.close();say('Denúncia registada.')}))});
+   item(b,'flag','Denunciar Página',()=>{b.close();window.zyraReport('Denunciar '+p.name,m=>api(P,'POST',{page_id:p.id,report:m}))});
    item(b,'heart','Ajude '+p.name,()=>{const h=sheet('Ajude '+p.name);item(h,'site','Compartilhar a Página',()=>{h.close();return share()});item(h,'star','Recomendar',()=>{h.close();return panel(d=>window.z10.reviews(d,p))})});
    item(b,'block',f.blocked?'Desbloquear':'Bloquear',async()=>{await api(P,'POST',{page_id:p.id,blocked:!f.blocked});b.close();say(f.blocked?'Desbloqueada.':'Página bloqueada.');if(!f.blocked)document.getElementById('z97')?.remove()});
    item(b,'invite','Convidar amigos',()=>navigator.share?navigator.share({text:'Segue '+p.name+' no ZYRA',url}).catch(()=>{}):copy(url));
@@ -11274,7 +11274,7 @@ nav.bottom button{-webkit-tap-highlight-color:transparent}
    row(b,'plus','Tenho interesse',async()=>{await api(U,'POST',{post_id:x.id,interest:1});say('Obrigado, vamos considerar.')});
    row(b,'minus','Não tenho interesse',async()=>{await api(U,'POST',{post_id:x.id,interest:-1});c.remove()});
    row(b,'save',info?.saved?'Remover dos guardados':'Guardar publicação',keep);
-   row(b,'flag','Denunciar publicação',()=>{const t=sheet();['Conteúdo impróprio','Fraude ou spam','Informação falsa','Discurso de ódio'].forEach(m=>row(t,'flag',m,async()=>{await api(U,'POST',{post_id:x.id,report:m});say('Denúncia enviada.')}))});
+   row(b,'flag','Denunciar publicação',()=>{b.closest('#z11')?.remove();window.zyraReport('Denunciar publicação',m=>api(U,'POST',{post_id:x.id,report:m}))});
    row(b,'dots','Mais opções',()=>{const m=sheet();row(m,'send','Partilhar',share);row(m,'link','Ver a Página',open);if(info?.mine&&o.as)row(m,'trash','Apagar publicação',()=>{const q=sheet();row(q,'trash','Confirmar apagar',async()=>{await act({action:'delete'});c.remove()})})})}
   c.append(acts,cm);paint();api(U+'?id='+x.id).then(d=>{info=d;if(d.interest<0&&!o.reload)return c.remove();shares=d.shares;paint()}).catch(()=>{});return c}};
  const stats=document.getElementById('stats');
@@ -11483,8 +11483,9 @@ _Z20_UI = r"""
  const cap=n=>n>15?'+15':String(n);
  const el=(t,c,x)=>{const n=document.createElement(t);if(c)n.className=c;if(x)n.textContent=x;return n};
  const ago=t=>{if(!t)return'';const m=Math.max(1,(Date.now()/1000-t)/60|0);return m<60?m+' min':m<1440?(m/60|0)+' h':(m/1440|0)+' d'};
- const icon=n=>/coment|respond/.test(n.body)?'💬':/gost|reagiu/.test(n.body)?'💜':/amizade/.test(n.body)?'👤':/mensagem/.test(n.body)?'✉':'🔔';
+ const icon=n=>/^moderacao/.test(n.kind||'')?'🛡':/coment|respond/.test(n.body)?'💬':/gost|reagiu/.test(n.body)?'💜':/amizade/.test(n.body)?'👤':/mensagem/.test(n.body)?'✉':'🔔';
  async function open(n,pid){
+  if(/^(moderacao|reply$|zreply_|story_)/.test(n.kind||'')){await window.openNotification(n.id,n.actor_id,n.kind);return count()}
   const r=await api({page_id:pid,open:n.id});count();
   if(n.kind==='message')return window.openChat?.(n.actor_id,n.name);
   if(/^friend/.test(n.kind))return window.go?.('friends');
@@ -11506,6 +11507,7 @@ _Z20_UI = r"""
    if(n.avatar)a.style.backgroundImage='url("'+n.avatar+'")';a.append(el('i','',icon(n)));
    const who=n.name&&n.body.startsWith(n.name)?n.body.slice(n.name.length):' '+n.body;
    t.append(el('b','',n.name||'ZYRA'),who+(n.snippet?': “'+n.snippet+'”':''),el('small','',ago(n.created_at)));
+   if(/^moderacao/.test(n.kind||'')){const answer=n.kind==='moderacao_resposta';t.replaceChildren(el('b','','ZYRA · Equipa de segurança'),el('div','',answer?n.body:n.title),el('small','',ago(n.created_at)),el('span','zbadge',answer?'Ver resposta':'Ver motivo e pedir revisão'))}
    b.append(a,t);b.onclick=()=>open(n,pid);box.append(b)});
  }
  const oldInbox=window.zyraPageInbox;
@@ -14543,7 +14545,7 @@ function menu(st,mine){const w=sheet(mine?'O teu estado':st.name,'zx-menu');
  else{option(w,'Ver perfil',()=>{w.remove();document.getElementById('zyraStoryClose').click();window.viewUserProfile?.(st.user_id)});
   option(w,'Enviar SMS',()=>{w.remove();document.getElementById('zyraStoryClose').click();window.openChat?.(st.user_id,st.name)});
   option(w,'Bloquear',()=>askBlock(st.user_id),'zx-danger');
-  option(w,'Denunciar',()=>{const e=sheet('Porque queres denunciar?');['Spam','Conteúdo ofensivo','Violência ou perigo','Nudez','Outro motivo'].forEach(r=>option(e,r,()=>manage(st,'report',r,'Denúncia enviada.')))},'zx-danger')}}
+  option(w,'Denunciar',()=>{w.remove();window.zyraReport('Denunciar estado',r=>old('/api/social/story/manage','POST',{story_id:st.id,action:'report',value:r}))},'zx-danger')}}
 const asPage=()=>!!localStorage.getItem('zyra_active_page_id');
 let onlineSig=null,onlineAt=0;
 async function online(){const list=document.getElementById('chatList'),box=list?.closest('#messages');if(!box)return;let rail=document.getElementById('zxOnline');
@@ -14638,7 +14640,7 @@ function noteRail(){const rail=document.getElementById('chatNotesRail'),mine=doc
 setInterval(noteRail,500);
 setInterval(chatScreen,500);
 const gsend=(gid,action,extra)=>old('/api/social/groups/manage','POST',{group_id:gid,action,...extra});
-window.zxGroupReport=(gid,pid)=>{const w=sheet('Porque queres denunciar?');['Spam','Conteúdo ofensivo','Violência ou perigo','Nudez','Outro motivo'].forEach(r=>option(w,r,async()=>{try{await gsend(gid,'report',{item:pid,value:r});w.remove();window.toast?.('Denúncia enviada.')}catch(e){window.toast?.(e.message)}}))};
+window.zxGroupReport=(gid,pid)=>window.zyraReport('Denunciar publicação',r=>gsend(gid,'report',{item:pid,value:r}));
 async function mentionStory(st){try{const [x,list]=await Promise.all([old('/api/social/story/extra?id='+st.id),old('/api/social/chatlist')]),sel=new Set(x.mentions.map(u=>u.id)),w=sheet('Mencionar amigos','zx-full');
  list.items.forEach(({user:u})=>{const b=option(w,(sel.has(u.id)?'✓ ':'')+u.name,()=>{sel.has(u.id)?sel.delete(u.id):sel.size<10&&sel.add(u.id);b.textContent=(sel.has(u.id)?'✓ ':'')+u.name})});
  if(!list.items.length)w.append(make('p','','Ainda não tens amigos.'));
@@ -15290,7 +15292,7 @@ def _mod_route(self, post):
                             db.execute('UPDATE mod_trash SET by_admin=1 WHERE tbl=? AND row_id=?', (_MOD_KINDS[kind], target))
                         if owner:
                             db.execute("INSERT INTO notifications(user_id,actor_id,kind,entity_id,body,created_at) VALUES(?,?,'moderacao',?,?,?)",
-                                       (owner, user['id'], target, 'Um conteúdo seu foi removido por não cumprir as regras da ZYRA.', time.time()))
+                                       (owner, user['id'], target, 'Um conteúdo seu foi removido. Toque para ver o motivo e pedir revisão.', time.time()))
                     elif action != 'dismiss': raise ValueError('Ação inválida.')
                     db.execute("UPDATE mod_reports SET status=?,decided_by=?,decided_at=? WHERE kind=? AND target_id=? AND status='open'",
                                ('removed' if action == 'remove' else 'dismissed', user['id'], time.time(), kind, target))
@@ -15318,6 +15320,7 @@ def _mod_route(self, post):
                     state = 'apagado' if not live else 'editado depois da denúncia' if show(live[0])['text'] != show(snap)['text'] else 'no ar'
                     items.append(dict(show(snap), kind=g['kind'], id=g['target_id'], count=g['n'], reasons=(g['reasons'] or '')[:600], at=g['at'], state=state, status=g['status'] if tab != 'open' else 'open'))
             count = db.execute("SELECT COUNT(*) FROM (SELECT 1 FROM mod_reports WHERE status='open' GROUP BY kind,target_id)").fetchone()[0]
+            _z140_tables(db); count += db.execute("SELECT COUNT(*) FROM mod_appeals WHERE status='open'").fetchone()[0]
             self.send_json(200, {'items': items, 'open': count, 'days': _MOD_DAYS})
     except sqlite3.IntegrityError:
         self.send_json(400, {'error': 'Não foi possível restaurar: o conteúdo de origem já não existe.'})
@@ -15344,8 +15347,9 @@ _MOD_UI = r"""
  async function queue(){
   let w=document.getElementById('zmod');if(!w){w=el('div');w.id='zmod';document.body.append(w)}
   const head=el('div'),list=el('div');btn(head,'‹ Voltar',()=>w.remove());
-  [['open','Fila'],['trash','Lixeira'],['done','Histórico']].forEach(([k,l])=>btn(head,l,()=>{tab=k;return queue()},k===tab?'on':''));
+  [['open','Fila'],['appeals','Reclamações'],['trash','Lixeira'],['done','Histórico']].forEach(([k,l])=>btn(head,l,()=>{tab=k;return queue()},k===tab?'on':''));
   w.replaceChildren(head,el('h2','','Moderação de conteúdo'),list);list.append(el('p','','A carregar…'));
+  if(tab==='appeals')return window.zyraAppeals(list,queue).catch(e=>list.replaceChildren(el('p','',e.message)));
   let d;try{d=await socialRequest(A+'?tab='+tab)}catch(e){list.replaceChildren(el('p','',e.message));return}
   const act=async body=>{await socialRequest(A,'POST',body);say('Feito.');await queue()};
   const sure=(to,label,body)=>btn(to,label,b=>{b.replaceWith(btn(to,'Confirmar: '+label,()=>act(body),'go'))});
@@ -15368,8 +15372,8 @@ _MOD_UI = r"""
  let loop=null;
  document.addEventListener('click',e=>{const c=e.target.closest?.('#zyraLoopsFeed [data-loop-id]');if(c)loop={id:Number(c.dataset.loopId),kind:c.dataset.loopKind==='page'?'page_loop':'loop'}},true);
  function report(kind,id){
-  document.getElementById('z11')?.remove();const w=el('div'),b=el('div');w.id='z11';b.append(el('h3','','Porque denuncia?'));w.append(b);w.onclick=e=>{if(e.target===w)w.remove()};
-  ['Spam ou fraude','Violência ou perigo','Nudez ou conteúdo sexual','Discurso de ódio','Assédio','Informação falsa'].forEach(r=>btn(b,r,async()=>{await socialRequest('/api/social/moderation/report','POST',{kind,id,reason:r});w.remove();say('Denúncia enviada para análise.')}));document.body.append(w)}
+  return window.zyraReport('Denunciar '+(N[kind]||'conteúdo').toLowerCase(),reason=>socialRequest('/api/social/moderation/report','POST',{kind,id,reason}));
+ }
  function buttons(){
   const sheet=document.querySelector('#z96 section:last-child');
   if(sheet&&loop&&!sheet.querySelector('.zmr')&&!/Denunciar/.test(sheet.textContent)){const t=loop;btn(sheet,'🚩 Denunciar',()=>{document.getElementById('z96')?.remove();report(t.kind,t.id)},'zmr')}
@@ -15380,9 +15384,242 @@ _MOD_UI = r"""
 """
 HTML = HTML.replace('</body></html>', _MOD_UI + '</body></html>', 1)
 
+import base64, re
+# ===== V5.24.01: denúncias em janela própria, aviso de remoção explicado e reclamação =====
+_Z140_LOGO = 'data:image/svg+xml;base64,' + base64.b64encode(b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#781cff"/><stop offset="1" stop-color="#f02bc4"/></linearGradient></defs><rect width="64" height="64" fill="url(#g)"/><path d="M21 16h27l-1 7-20 19h17l-2 7H14l1-7 20-19H19z" fill="#fff"/></svg>').decode()
+_Z140_NAMES = {'post': 'A sua publicação', 'page_post': 'A publicação da sua Página', 'loop': 'O seu Loop', 'page_loop': 'O Loop da sua Página',
+               'group_post': 'A sua publicação no grupo', 'comment': 'O seu comentário', 'group_comment': 'O seu comentário no grupo',
+               'loop_comment': 'O seu comentário num Loop', 'listing': 'O seu anúncio', 'page': 'A sua Página'}
+# categoria mostrada a quem foi denunciado (o texto livre do denunciante nunca é mostrado)
+_Z140_RULES = (
+    (r'nud|sexu|porn', 'Nudez ou conteúdo sexual', 'Não são permitidas imagens ou textos com nudez ou conteúdo sexual.'),
+    (r'viol|perig|arma', 'Violência ou perigo', 'Não são permitidas ameaças, violência gráfica nem incentivo a actos perigosos.'),
+    (r'[oó]dio|racis', 'Discurso de ódio', 'Não são permitidos ataques a pessoas pela origem, religião, sexo ou outra característica.'),
+    (r'ass[eé]di|bully', 'Assédio', 'Não é permitido perseguir, insultar ou humilhar outras pessoas.'),
+    (r'spam|fraud|burla', 'Spam ou fraude', 'Não são permitidos esquemas, burlas, publicidade enganosa nem repetições em massa.'),
+    (r'falsa|desinforma', 'Informação ou conta falsa', 'Não é permitido enganar com informação falsa ou fazer-se passar por outra pessoa.'),
+    (r'impr[oó]p|ofens|abus', 'Conteúdo impróprio ou ofensivo', 'O conteúdo deve respeitar as outras pessoas da comunidade.'))
+
+def _z140_reasons(texts):
+    out = []
+    for text in texts:
+        head = str(text or '').split(':')[0].lower()
+        found = next(({'name': n, 'rule': r} for p, n, r in _Z140_RULES if re.search(p, head)),
+                     {'name': 'Regras da Comunidade', 'rule': 'O conteúdo não cumpre as Regras da Comunidade da ZYRA.'})
+        if found not in out: out.append(found)
+    return out
+
+def _z140_tables(db):
+    db.execute("CREATE TABLE IF NOT EXISTS mod_appeals(id INTEGER PRIMARY KEY AUTOINCREMENT, notif_id INTEGER UNIQUE, user_id INTEGER, kind TEXT, target_id INTEGER, body TEXT, created_at REAL, status TEXT DEFAULT 'open', note TEXT DEFAULT '', answered_at REAL)")
+
+def _z140_find(db, uid, nid):
+    n = db.execute("SELECT * FROM notifications WHERE id=? AND user_id=? AND kind='moderacao'", (nid, uid)).fetchone()
+    if not n: return None
+    info = {'id': n['id'], 'at': n['created_at'], 'kind': '', 'target': n['entity_id'], 'title': 'Um conteúdo seu foi removido',
+            'text': '', 'image': '', 'video': False, 'reasons': _z140_reasons([''])}
+    try:
+        rows = db.execute("SELECT * FROM mod_reports WHERE target_id=? AND status='removed' AND ABS(decided_at-?)<10 ORDER BY ABS(decided_at-?), id",
+                          (n['entity_id'], n['created_at'], n['created_at'])).fetchall()
+    except sqlite3.OperationalError:
+        rows = []
+    for r in rows:
+        d = json.loads(r['snapshot'] or '{}')
+        if _mod_author(db, d)[0] != uid: continue
+        media = str(d.get('image') or d.get('image_data') or d.get('cover_data') or d.get('avatar') or '')
+        info.update(kind=r['kind'], title=_Z140_NAMES.get(r['kind'], 'O seu conteúdo') + (' foi suspensa' if r['kind'] == 'page' else ' foi removido' if r['kind'] in ('loop', 'page_loop', 'comment', 'group_comment', 'loop_comment', 'listing') else ' foi removida'),
+                    text=str(d.get('body') or d.get('caption') or d.get('title') or d.get('name') or '')[:600],
+                    image=media if media.startswith('data:image') else '', video=bool(d.get('video_data')) or media.startswith('data:video'),
+                    reasons=_z140_reasons([x['reason'] for x in rows if x['kind'] == r['kind']]))
+        break
+    return info
+
+def _z140_restore(db, kind, target):
+    if kind == 'page':
+        db.execute("UPDATE zyra_pages SET privacy='public' WHERE id=?", (target,)); return
+    row = db.execute('SELECT id FROM mod_trash WHERE tbl=? AND row_id=? AND by_admin=1 ORDER BY id DESC LIMIT 1', (_MOD_KINDS[kind], target)).fetchone()
+    if not row:
+        if db.execute('SELECT 1 FROM %s WHERE id=?' % _MOD_KINDS[kind], (target,)).fetchone(): return  # já foi reposto
+        raise ValueError('O conteúdo já não está na lixeira.')
+    _mod_restore(db, row['id'])
+
+def _z140_brand(db, uid, item, key_name, key_avatar):
+    if not str(item.get('kind', '')).startswith('moderacao'): return
+    item['actor_id'] = 0; item[key_name] = 'ZYRA'; item[key_avatar] = _Z140_LOGO
+    if item['kind'] == 'moderacao':
+        info = _z140_find(db, uid, item['id'])
+        item['title'] = info['title'] if info else 'Um conteúdo seu foi removido'
+
+_Z140_PREV_GET, _Z140_PREV_POST = ZYRAHandler.do_GET, ZYRAHandler.do_POST
+def _z140_route(self, post):
+    path, _, query = self.path.partition('?')
+    prev = _Z140_PREV_POST if post else _Z140_PREV_GET
+    # os avisos da moderação aparecem em nome da ZYRA, nunca do administrador
+    if (post and path == '/api/z20') or (not post and path == '/api/social/notifications'):
+        user = self.current_user()
+        if user:
+            send = self.send_json
+            def branded(code, payload):
+                if code == 200:
+                    with connect_db() as db:
+                        _z140_tables(db)
+                        for item in payload.get('items') or []: _z140_brand(db, user['id'], item, 'name', 'avatar')
+                        for item in payload.get('notifications') or []: _z140_brand(db, user['id'], item, 'actor_name', 'actor_avatar')
+                send(code, payload)
+            self.send_json = branded
+        return prev(self)
+    if path not in ('/api/social/moderation/notice', '/api/social/moderation/appeal', '/api/zyra/admin/appeals'): return prev(self)
+    user = self.current_user()
+    if not user: self.send_json(401, {'error': 'Inicie sessão.'}); return
+    if path.startswith('/api/zyra/admin/') and not _zyra_admin_allowed(user): self.send_json(403, {'error': 'Sem permissão.'}); return
+    uid = user['id']
+    try:
+        data = self.read_json() if post else dict(x.split('=', 1) for x in query.split('&') if '=' in x)
+        _mod_setup()
+        with connect_db() as db:
+            _z140_tables(db)
+            if path.endswith('/notice'):
+                nid = int(data['id'])
+                n = db.execute('SELECT * FROM notifications WHERE id=? AND user_id=?', (nid, uid)).fetchone()
+                if not n or not n['kind'].startswith('moderacao'): self.send_json(404, {'error': 'Aviso não encontrado.'}); return
+                db.execute('UPDATE notifications SET read_at=COALESCE(read_at,?) WHERE id=?', (time.time(), nid))
+                if n['kind'] == 'moderacao_resposta':
+                    a = db.execute('SELECT * FROM mod_appeals WHERE id=? AND user_id=?', (n['entity_id'], uid)).fetchone()
+                    self.send_json(200, {'answer': dict(a) if a else None}); return
+                info = _z140_find(db, uid, nid)
+                a = db.execute('SELECT status,body,note FROM mod_appeals WHERE notif_id=? AND user_id=?', (nid, uid)).fetchone()
+                left = int(_MOD_DAYS - (time.time() - info['at']) / 86400)
+                info.update(appeal=dict(a) if a else None, days_left=max(0, left), can_appeal=bool(info['kind']) and not a and left > 0)
+                self.send_json(200, info); return
+            if path.endswith('/appeal'):
+                nid = int(data['id']); body = str(data.get('text', '')).strip()[:800]
+                info = _z140_find(db, uid, nid)
+                if not info or not info['kind']: self.send_json(404, {'error': 'Não é possível reclamar deste aviso.'}); return
+                if len(body) < 10: self.send_json(400, {'error': 'Explique um pouco mais (pelo menos 10 letras).'}); return
+                if time.time() - info['at'] > _MOD_DAYS * 86400: self.send_json(400, {'error': 'O prazo para reclamar terminou.'}); return
+                if not db.execute('INSERT OR IGNORE INTO mod_appeals(notif_id,user_id,kind,target_id,body,created_at) VALUES(?,?,?,?,?,?)', (nid, uid, info['kind'], info['target'], body, time.time())).rowcount:
+                    self.send_json(400, {'error': 'Já enviou uma reclamação para este aviso.'}); return
+                self.send_json(200, {'ok': True}); return
+            if post:
+                a = db.execute("SELECT * FROM mod_appeals WHERE id=? AND status='open'", (int(data['id']),)).fetchone()
+                if not a: self.send_json(404, {'error': 'Reclamação já respondida.'}); return
+                accept = data.get('accept') is True; note = str(data.get('note', '')).strip()[:400]
+                if accept: _z140_restore(db, a['kind'], a['target_id'])
+                db.execute('UPDATE mod_appeals SET status=?,note=?,answered_at=? WHERE id=?', ('accepted' if accept else 'refused', note, time.time(), a['id']))
+                db.execute("INSERT INTO notifications(user_id,actor_id,kind,entity_id,body,created_at) VALUES(?,?,'moderacao_resposta',?,?,?)",
+                           (a['user_id'], uid, a['id'], 'A sua reclamação foi aceite e o conteúdo voltou a ficar disponível.' if accept else 'A sua reclamação foi analisada. A decisão de remover mantém-se.', time.time()))
+                self.send_json(200, {'ok': True}); return
+            items = []
+            for a in db.execute("SELECT a.*,u.name FROM mod_appeals a LEFT JOIN auth_users u ON u.id=a.user_id ORDER BY a.status<>'open', a.id DESC LIMIT 40").fetchall():
+                n = _z140_find(db, a['user_id'], a['notif_id']) or {}
+                items.append(dict(a, removed=n.get('text', ''), image=n.get('image', ''), reasons=[r['name'] for r in n.get('reasons', [])]))
+            self.send_json(200, {'items': items})
+    except sqlite3.IntegrityError:
+        self.send_json(400, {'error': 'Não foi possível restaurar: o conteúdo de origem já não existe.'})
+    except ValueError as e:
+        self.send_json(400, {'error': str(e) or 'Pedido inválido.'})
+    except (KeyError, TypeError):
+        self.send_json(400, {'error': 'Pedido inválido.'})
+ZYRAHandler.do_GET = lambda self: _z140_route(self, False)
+ZYRAHandler.do_POST = lambda self: _z140_route(self, True)
+
+_Z140_UI = r"""
+<style id="zyra-v140">
+#zrep,#znot{position:fixed;inset:0;z-index:9800;color:#fff;font-family:system-ui,Arial,sans-serif}
+#zrep{background:#05020acc;display:flex;align-items:flex-end;justify-content:center}
+#zrep>div{width:100%;max-width:560px;max-height:88dvh;overflow:auto;background:linear-gradient(165deg,#1d0d2e,#0c0613 70%);border:1px solid #8b20ff;border-bottom:0;border-radius:26px 26px 0 0;padding:10px 14px calc(18px + env(safe-area-inset-bottom));box-shadow:0 -8px 34px #8b20ff66;box-sizing:border-box}
+#zrep .grip{width:44px;height:4px;border-radius:4px;background:#6b3a8f;margin:0 auto 12px}
+#zrep h3,#znot h2{margin:4px 0 6px}#zrep p.sub{margin:0 0 12px;color:#bdaaca;font-size:13px}
+#zrep button.opt{display:flex;align-items:center;gap:12px;width:100%;text-align:left;padding:10px;margin:0 0 8px;border-radius:18px;border:1px solid #3d1f57;background:#160b22;color:#fff}
+#zrep button.opt:active{border-color:#e05cff;box-shadow:0 0 12px #9b00ff}
+#zrep .opt b{display:block;font-size:15px}#zrep .opt small{display:block;color:#a993bc;font-size:12px}#zrep .opt span{flex:1;min-width:0}#zrep .opt em{font-style:normal;color:#c04dff;font-size:22px}
+.zic{flex:0 0 42px;height:42px;border-radius:14px;display:grid;place-items:center;background:linear-gradient(135deg,#3a1160,#561455)}
+.zic svg{width:22px;height:22px;fill:none;stroke:#f6e8ff;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;filter:drop-shadow(0 0 4px #d94cff)}
+#zrep textarea,#znot textarea{width:100%;box-sizing:border-box;min-height:96px;padding:12px;border-radius:16px;border:1px solid #6b2a99;background:#170f20;color:#fff;font:inherit;margin:6px 0 10px}
+.zbig{display:block;width:100%;border:0;border-radius:26px;padding:14px;margin-top:8px;color:#fff;font-weight:800;background:linear-gradient(100deg,#801bff,#e52ac4);box-shadow:0 0 16px #a52cff88}
+.zbig.ghost{background:#1b1028;border:1px solid #4a2a66;box-shadow:none}
+#zrep .done{text-align:center;padding:14px 4px}#zrep .done .zic{margin:0 auto 12px;width:72px;height:72px;flex-basis:72px;border-radius:50%;background:linear-gradient(135deg,#801bff,#e52ac4);box-shadow:0 0 24px #a52cff}#zrep .done svg{width:36px;height:36px}
+#znot{background:radial-gradient(ellipse at 50% -10%,#3a1055,#09060d 55%);overflow:auto}
+#znot>div{max-width:560px;margin:0 auto;padding:12px 14px 40px}
+#znot .back{border:1px solid #6b2a99;border-radius:20px;background:#170d24;color:#fff;padding:8px 14px}
+.znh{display:flex;align-items:center;gap:12px;margin:16px 0}.znh img{width:58px;height:58px;border-radius:18px;box-shadow:0 0 18px #a52cff}.znh b{display:block;font-size:17px}.znh small{color:#bdaaca}
+.znc{border:1px solid #5b287b;border-radius:20px;background:#130a1df2;padding:14px;margin:12px 0;overflow-wrap:anywhere}
+.znc h4{margin:0 0 8px;color:#e8a8ff;font-size:13px;text-transform:uppercase;letter-spacing:.6px}.znc p{margin:5px 0;line-height:1.5;color:#d9cbe6}.znc img{width:100%;max-height:36vh;object-fit:contain;border-radius:12px;background:#000;margin-top:6px}
+.znc blockquote{margin:0;padding:8px 12px;border-left:3px solid #e52ac5;background:#1c1029;border-radius:0 12px 12px 0;white-space:pre-wrap}
+.z20n .zbadge{display:inline-block;margin-top:7px;padding:4px 11px;border-radius:14px;font-size:12px;font-weight:700;background:linear-gradient(100deg,#801bff,#e52ac4)}
+#z11 button .zic{flex-basis:38px;height:38px;border-radius:12px}
+</style>
+<script id="zyra-v140-js">
+(function(){
+ const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
+ const say=t=>window.toast?.(t),api=(u,m,d)=>socialRequest(u,m,d);
+ const P={flag:'M5 21V4h11l-2 4 2 4H5',spam:'M12 3l10 18H2zM12 10v5M12 18v.1',sex:'M3 3l18 18M10 5a9 9 0 0 1 11 7 13 13 0 0 1-3 4M6 7a13 13 0 0 0-3 5c3 6 9 8 14 6',danger:'M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6zM12 8v5M12 16v.1',hate:'M4 5h16v11H9l-5 4zM9 8l6 5M15 8l-6 5',bully:'M12 3a9 9 0 1 0 .1 0M8 16c2-3 6-3 8 0M9 9h.1M15 9h.1',fake:'M12 3a9 9 0 1 0 .1 0M9 9a3 3 0 1 1 4 3c-1 1-1 1-1 2M12 17v.1',other:'M5 12h.1M12 12h.1M19 12h.1',ok:'M5 13l5 5 9-11',save:'M6 3h12v18l-6-4-6 4z',link:'M10 14l4-4M9 7l2-2a5 5 0 0 1 7 7l-2 2M15 17l-2 2a5 5 0 0 1-7-7l2-2',edit:'M4 20h4L19 9l-4-4L4 16z',trash:'M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14',talk:'M4 5h16v11H9l-5 4z'};
+ const icon=k=>{const i=el('i','zic');i.innerHTML='<svg viewBox="0 0 24 24"><path d="'+P[k]+'"/></svg>';return i};
+ const REASONS=[['Spam ou fraude','Burlas, publicidade enganosa ou repetida','spam'],['Nudez ou conteúdo sexual','Imagens ou textos de natureza sexual','sex'],['Violência ou perigo','Ameaças, agressões ou actos perigosos','danger'],['Discurso de ódio','Ataques por raça, origem, religião ou sexo','hate'],['Assédio','Perseguição, insultos ou humilhação','bully'],['Informação falsa','Notícias enganosas ou conta falsa','fake'],['Conteúdo impróprio','Outra coisa que não devia estar aqui','other']];
+
+ /* ---------- janela de denúncia ---------- */
+ window.zyraReport=(title,send)=>{
+  document.getElementById('zrep')?.remove();const w=el('div'),b=el('div');w.id='zrep';w.append(b);w.onclick=e=>{if(e.target===w)w.remove()};document.body.append(w);
+  const head=(h,s)=>{b.replaceChildren(el('div','grip'),el('h3','',h),el('p','sub',s))};
+  const big=(t,fn,c)=>{const x=el('button','zbig '+(c||''),t);x.type='button';x.onclick=()=>fn(x);b.append(x)};
+  const first=()=>{head(title,'A denúncia é anónima: a outra pessoa não fica a saber quem a fez. Escolha o motivo.');
+   REASONS.forEach(([n,d,k])=>{const x=el('button','opt'),t=el('span');x.type='button';t.append(el('b','',n),el('small','',d));x.append(icon(k),t,el('em','','›'));x.onclick=()=>second(n);b.append(x)});big('Cancelar',()=>w.remove(),'ghost')};
+  const second=reason=>{head(reason,'Quer explicar o que se passa? É opcional e ajuda a equipa a decidir.');const t=el('textarea');t.maxLength=200;t.placeholder='Escreva aqui…';b.append(t);
+   big('Enviar denúncia',async x=>{x.disabled=true;try{await send(t.value.trim()?reason+': '+t.value.trim():reason);done()}catch(e){x.disabled=false;say(e.message)}});big('Voltar',first,'ghost')};
+  const done=()=>{const d=el('div','done');d.append(icon('ok'),el('h3','','Denúncia enviada'),el('p','sub','Obrigado. A equipa da ZYRA vai analisar e remover o que não cumprir as Regras da Comunidade.'));b.replaceChildren(el('div','grip'),d);big('Concluir',()=>w.remove())};
+  first()};
+ window.reportSocialPost=id=>window.zyraReport('Denunciar publicação',reason=>api('/api/social/posts/report','POST',{post_id:Number(id),reason}));
+ window.zyraReportLoop=(id,kind)=>window.zyraReport('Denunciar Loop',reason=>api('/api/social/moderation/report','POST',{kind:kind==='page'?'page_loop':'loop',id:Number(id),reason}));
+
+ /* ---------- ícones no menu dos três pontos ---------- */
+ const MENU=[[/Denunciar/,'flag'],[/Guardar|guardados/,'save'],[/Copiar/,'link'],[/comentar/,'talk'],[/Editar/,'edit'],[/Apagar/,'trash']];
+ new MutationObserver(()=>document.querySelectorAll('#z11 button:not([data-zi])').forEach(b=>{b.dataset.zi='1';if(b.querySelector('i,svg'))return;const m=MENU.find(([r])=>r.test(b.textContent));if(m)b.prepend(icon(m[1]))})).observe(document.body,{childList:true,subtree:true});
+
+ /* ---------- aviso de remoção, explicação e reclamação ---------- */
+ const when=t=>new Date(t*1000).toLocaleString('pt-PT',{day:'2-digit',month:'long',year:'numeric',hour:'2-digit',minute:'2-digit'});
+ window.zyraModNotice=async id=>{
+  document.getElementById('znot')?.remove();const w=el('div'),box=el('div');w.id='znot';w.append(box);document.body.append(w);
+  const back=el('button','back','← Voltar');back.type='button';back.onclick=()=>{w.remove();window.refreshNotificationBadges?.();window.loadNotifications?.()};
+  box.replaceChildren(back,el('p','','A carregar…'));
+  let d;try{d=await api('/api/social/moderation/notice?id='+id)}catch(e){box.replaceChildren(back,el('p','',e.message));return}
+  const head=el('div','znh'),img=el('img'),t=el('div');img.src='LOGO';img.alt='ZYRA';t.append(el('b','','ZYRA'),el('small','','Equipa de segurança'));head.append(img,t);
+  const card=(title,...nodes)=>{const c=el('section','znc');c.append(el('h4','',title),...nodes);box.append(c);return c};
+  box.replaceChildren(back,head);
+  if('answer' in d){const a=d.answer;if(!a)return box.append(el('p','','Esta reclamação já não está disponível.'));const ok=a.status==='accepted';
+   box.append(el('h2','',ok?'A sua reclamação foi aceite':'A decisão mantém-se'));
+   card('Resposta',el('p','',ok?'Analisámos de novo e o seu conteúdo voltou a ficar disponível. Pedimos desculpa pelo incómodo.':'Analisámos de novo e o conteúdo continua a não cumprir as Regras da Comunidade, por isso continua removido.'),...(a.note?[el('p','','Nota da equipa: '+a.note)]:[]));
+   card('A sua reclamação',el('p','',a.body));return}
+  box.append(el('h2','',d.title),el('p','',when(d.at)));
+  card('O que aconteceu',el('p','','A equipa da ZYRA analisou uma denúncia e concluiu que este conteúdo não cumpre as Regras da Comunidade. Deixou de estar visível para as outras pessoas. A sua conta continua activa.'));
+  if(d.text||d.image||d.video){const nodes=[];if(d.text)nodes.push(el('blockquote','',d.text));if(d.image){const i=el('img');i.src=d.image;i.alt='Conteúdo removido';nodes.push(i)}if(d.video)nodes.push(el('p','','🎬 O conteúdo incluía um vídeo.'));card('Conteúdo removido',...nodes)}
+  card('Motivo',...d.reasons.flatMap(r=>{const p=el('p','');p.append(el('b','',r.name));return[p,el('p','',r.rule)]}));
+  card('Como evitar no futuro',el('p','','Antes de publicar, confirme que o conteúdo respeita as pessoas e as regras. Conteúdos removidos repetidamente podem levar à suspensão da conta.'));
+  const rules=el('button','zbig ghost','Ler as Regras da Comunidade');rules.type='button';
+  const legal=[...document.querySelectorAll('a,button')].find(x=>/^Regras( da Comunidade)?$/i.test(x.textContent.trim()));if(legal){rules.onclick=()=>{w.remove();legal.click()};box.append(rules)}
+  if(d.appeal){const s={open:'Enviada. Está em análise e vai receber a resposta nas notificações.',accepted:'Aceite. O conteúdo foi reposto.',refused:'Analisada. A decisão mantém-se.'}[d.appeal.status];card('A sua reclamação',el('p','',s),el('blockquote','',d.appeal.body));return}
+  if(!d.can_appeal)return;
+  const text=el('textarea'),send=el('button','zbig','Pedir revisão');text.maxLength=800;text.placeholder='Explique porque acha que a decisão está errada…';send.type='button';
+  send.onclick=async()=>{send.disabled=true;try{await api('/api/social/moderation/appeal','POST',{id,text:text.value});say('Reclamação enviada.');window.zyraModNotice(id)}catch(e){send.disabled=false;say(e.message)}};
+  card('Acha que foi um engano?',el('p','','Pode pedir uma revisão. Tem '+d.days_left+' dia(s) para o fazer.'),text,send)};
+ const open=window.openNotification;
+ window.openNotification=function(id,actorId,kind){return /^moderacao/.test(kind||'')?window.zyraModNotice(id):open?.apply(this,arguments)};
+
+ /* ---------- reclamações no painel de moderação ---------- */
+ window.zyraAppeals=async(list,reload)=>{const d=await api('/api/zyra/admin/appeals');list.replaceChildren();
+  d.items.forEach(a=>{const c=el('div','zmi');c.append(el('b','',a.name||'Conta removida'),el('p','',new Date(a.created_at*1000).toLocaleString('pt-PT')+' · '+a.reasons.join(', ')));
+   if(a.removed)c.append(el('p','','Removido: '+a.removed));if(a.image){const i=el('img');i.src=a.image;c.append(i)}c.append(el('div','',a.body));
+   if(a.status!=='open'){c.append(el('p','',a.status==='accepted'?'✔ Aceite e reposto':'Recusada'));list.append(c);return}
+   const note=el('textarea');note.placeholder='Nota para a pessoa (opcional)';note.maxLength=400;note.style.cssText='width:100%;box-sizing:border-box;margin:8px 0;padding:10px;border-radius:12px;border:1px solid #6b2a99;background:#170f20;color:#fff';c.append(note);
+   [['Aceitar e repor',true,'go'],['Manter removido',false,'']].forEach(([t,accept,cls])=>{const b=el('button',cls,t);b.type='button';b.onclick=async()=>{b.disabled=true;try{await api('/api/zyra/admin/appeals','POST',{id:a.id,accept,note:note.value});say('Feito.');reload()}catch(e){b.disabled=false;say(e.message)}};c.append(b)});list.append(c)});
+  if(!d.items.length)list.append(el('p','','Sem reclamações.'))};
+})();
+</script>
+""".replace('LOGO', _Z140_LOGO)
+HTML = HTML.replace('</body></html>', _Z140_UI + '</body></html>', 1)
+
+
 if __name__ == "__main__":
     init_db()
-    print("\\nZYRA V5.24.00 iniciada!")
+    print("\\nZYRA V5.24.01 iniciada!")
     print("Base de dados:", DB_PATH)
     print(f"Servidor pronto em {HOST}:{PORT}")
     print("V5.23.98: recomendações, carrinho, verificação, ícones e comentários.")
