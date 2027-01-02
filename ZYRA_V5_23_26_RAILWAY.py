@@ -12034,9 +12034,9 @@ html body #z30chat .top button{flex:0 0 40px;width:40px;height:40px;margin:0;pad
     const ordered=r.items.filter(c=>root(c)===c).flatMap(c=>[c,...r.items.filter(k=>k!==c&&root(k)===c)]);
     ordered.forEach(c=>{const m=el('div','z30m'+(root(c)!==c?' reply':'')),body=el('div'),b=el('div','z30b'),f=el('div','z30f');body.style.minWidth=0;
      b.append(el('b','',c.name),el('span','',c.text));f.append(el('span','',c.ago));
-     if(t.type==='post'){if(c.id<1e9){const l=btn(c.liked?'on z80l':'z80l',c.likes?' '+c.likes:'','Curtir comentário',async()=>{try{await api('/api/social/comment-like','POST',{comment_id:c.id});await load()}catch(e){say(e.message)}});l.insertAdjacentHTML('afterbegin','<svg class="z80h" viewBox="0 0 24 24"><path d="M12 21L3.5 12.5C1.5 10.5 1.5 7 3.5 5s6-2 8.5 1.5C14.5 3 18.5 3 20.5 5s2 5.5 0 7.5z"/></svg>');l.setAttribute('aria-pressed',!!c.liked);f.append(l)}
+     if(t.type==='post'&&c.id<1e9){if(c.id<1e9){const l=btn(c.liked?'on z80l':'z80l',c.likes?' '+c.likes:'','Curtir comentário',async()=>{try{await api('/api/social/comment-like','POST',{comment_id:c.id});await load()}catch(e){say(e.message)}});l.insertAdjacentHTML('afterbegin','<svg class="z80h" viewBox="0 0 24 24"><path d="M12 21L3.5 12.5C1.5 10.5 1.5 7 3.5 5s6-2 8.5 1.5C14.5 3 18.5 3 20.5 5s2 5.5 0 7.5z"/></svg>');l.setAttribute('aria-pressed',!!c.liked);f.append(l)}
       f.append(btn('','Responder','Responder',()=>reply(c)))}
-     else f.append(btn('','Mencionar','Mencionar',()=>put('@'+c.name+' ')));
+     else{const ck=c.stamp+'|'+c.name+'|'+c.text,l=btn(c.liked?'on z80l':'z80l',c.likes?' '+c.likes:'','Adorar comentário',async()=>{try{await api('/api/social/z30/like','POST',{type:t.type,id:t.id,kind:t.kind||'',key:ck});await load()}catch(e){say(e.message)}});l.insertAdjacentHTML('afterbegin','<svg class="z80h" viewBox="0 0 24 24"><path d="M12 21L3.5 12.5C1.5 10.5 1.5 7 3.5 5s6-2 8.5 1.5C14.5 3 18.5 3 20.5 5s2 5.5 0 7.5z"/></svg>');l.setAttribute('aria-pressed',!!c.liked);f.append(l);f.append(btn('','Responder','Responder',()=>reply(c)))}
      body.append(b,f);m.append(face(c.name,c.avatar),body);list.append(m)});
     if(!r.items.length)list.append(el('p','z30f','Ainda não há comentários. Sê a primeira pessoa a comentar!'));
     t.count?.(r.items.length);if(down)list.scrollTop=list.scrollHeight}
@@ -13536,7 +13536,7 @@ self.addEventListener('install',()=>self.skipWaiting());
 self.addEventListener('activate',e=>e.waitUntil(clients.claim()));
 self.addEventListener('push',e=>{let d={};try{d=e.data.json()}catch(x){}
  e.waitUntil(clients.matchAll({type:'window',includeUncontrolled:true}).then(list=>{
-  if(list.some(c=>c.visibilityState==='visible'))return;
+  if(!d.force&&list.some(c=>c.visibilityState==='visible'))return;
   return self.registration.showNotification(d.title||'ZYRA',{body:d.body||'',tag:d.tag,renotify:!!d.tag,icon:'/zyra-icon.png',vibrate:[200,100,200]})}))});
 self.addEventListener('notificationclick',e=>{e.notification.close();
  e.waitUntil(clients.matchAll({type:'window',includeUncontrolled:true}).then(list=>list.length?list[0].focus():clients.openWindow('/')))});
@@ -14665,6 +14665,136 @@ setInterval(()=>document.querySelectorAll('button').forEach(b=>{if(b.textContent
 setInterval(load,30000);setInterval(paint,2000);setInterval(()=>viewer().catch(()=>{}),800);setTimeout(load,1500);
 })();</script>"""
 HTML=HTML.replace('</body></html>',_ZX_UI+'</body></html>',1)
+
+def _z110_key(db, kind, item, extra):
+    db.execute('CREATE TABLE IF NOT EXISTS z110_likes(ref TEXT, ckey TEXT, user_id INTEGER, PRIMARY KEY(ref,ckey,user_id))')
+    return '%s:%s:%s' % (kind, int(item), extra if kind == 'loop' else '')
+
+_Z110_PREV_GET, _Z110_PREV_POST = ZYRAHandler.do_GET, ZYRAHandler.do_POST
+def _z110_get(self):
+    path, _, query = self.path.partition('?')
+    if path != '/api/social/z30/comments': return _Z110_PREV_GET(self)
+    user = self.current_user(); send = self.send_json
+    args = dict(x.split('=', 1) for x in query.split('&') if '=' in x)
+    def with_likes(code, payload):
+        if code == 200 and user and isinstance(payload, dict) and 'items' in payload:
+            try:
+                with connect_db() as db:
+                    ref = _z110_key(db, args.get('type'), args.get('id') or 0, args.get('kind', ''))
+                    for c in payload['items']:
+                        if args.get('type') == 'post' and c['id'] < 1000000000: continue
+                        stamp = int(c['stamp']) if c['stamp'] == int(c['stamp']) else c['stamp']
+                        ids = [r['user_id'] for r in db.execute('SELECT user_id FROM z110_likes WHERE ref=? AND ckey=?', (ref, '%s|%s|%s' % (stamp, c['name'], c['text']))).fetchall()]
+                        c['likes'], c['liked'] = len(ids), user['id'] in ids
+            except (ValueError, sqlite3.OperationalError) as e:
+                print('[ZYRA] Adoros de comentários:', e)
+        send(code, payload)
+    self.send_json = with_likes
+    return _Z110_PREV_GET(self)
+
+def _z110_post(self):
+    path = self.path.partition('?')[0]
+    if path == '/api/social/z30/like':
+        user = self.current_user()
+        if not user: self.send_json(401, {'error': 'Inicia sessão para continuar.'}); return
+        try:
+            d = self.read_json()
+            with connect_db() as db:
+                ref = _z110_key(db, str(d['type']), d['id'], str(d.get('kind', '')))
+                key = (ref, str(d['key'])[:1200], user['id'])
+                if not db.execute('DELETE FROM z110_likes WHERE ref=? AND ckey=? AND user_id=?', key).rowcount:
+                    db.execute('INSERT INTO z110_likes VALUES(?,?,?)', key)
+        except (KeyError, ValueError, TypeError):
+            self.send_json(400, {'error': 'Pedido inválido.'}); return
+        self.send_json(200, {'ok': True}); return
+    if path == '/api/push/test':
+        user = self.current_user()
+        if not user: self.send_json(401, {'error': 'Inicie sessão.'}); return
+        if not _zpush_webpush: self.send_json(503, {'error': 'O servidor não tem o pywebpush. Confirme o requirements.txt.'}); return
+        with connect_db() as db:
+            _zpush_tables(db)
+            subs = db.execute('SELECT endpoint,p256dh,auth FROM zpush_subs WHERE user_id=?', (user['id'],)).fetchall()
+        if not subs: self.send_json(400, {'error': 'Este telemóvel ainda não está inscrito. Toque em "Ativar notificações".'}); return
+        time.sleep(6)  # dá tempo para sair da aplicação
+        private, errors, sent = _zpush_vapid()[0], [], 0
+        for sub in subs:
+            try:
+                _zpush_webpush({'endpoint': sub['endpoint'], 'keys': {'p256dh': sub['p256dh'], 'auth': sub['auth']}},
+                    data=json.dumps({'title': 'ZYRA', 'body': 'As notificações estão a funcionar.', 'tag': 'teste', 'force': True}),
+                    vapid_private_key=private, vapid_claims={'sub': 'mailto:' + (os.environ.get('BREVO_SENDER') or 'admin@example.com')}, ttl=600, timeout=10, headers={'Urgency': 'high'})
+                sent += 1
+            except Exception as e:
+                errors.append(str(getattr(getattr(e, 'response', None), 'status_code', '') or type(e).__name__))
+        self.send_json(200, {'sent': sent, 'errors': errors}); return
+    if 'comment' not in path and path not in ('/api/z24', '/api/social/pages/feed'): return _Z110_PREV_POST(self)
+    import io
+    raw = self.rfile.read(int(self.headers.get('Content-Length', '0') or 0)); self.rfile = io.BytesIO(raw)
+    status = []; send = self.send_json
+    def capture(code, payload):
+        status.append(code); send(code, payload)
+    self.send_json = capture
+    _Z110_PREV_POST(self)
+    # mencionar uma Página avisa o dono dela
+    try:
+        data = json.loads(raw.decode('utf-8')); user = self.current_user()
+        text = str(data.get('body') or data.get('text') or data.get('comment') or '')
+        if user and status and status[0] < 300 and '@' in text:
+            lower = text.lower() + ' '
+            with connect_db() as db:
+                for pg in db.execute('SELECT name,owner_id FROM zyra_pages').fetchall():
+                    tag = '@' + pg['name'].lower(); at = lower.find(tag)
+                    if pg['owner_id'] != user['id'] and at >= 0 and not lower[at + len(tag)].isalnum():
+                        db.execute("INSERT INTO notifications(user_id,actor_id,kind,entity_id,body,created_at) VALUES(?,?,'mention',0,?,?)", (pg['owner_id'], user['id'], user.get('name', 'Alguém') + ' mencionou a Página ' + pg['name'] + ': ' + text[:120], time.time()))
+    except Exception as e:
+        print('[ZYRA] Menção de Página:', e)
+ZYRAHandler.do_GET, ZYRAHandler.do_POST = _z110_get, _z110_post
+
+_Z110_UI = r"""
+<style id="zyra-v710">
+#alertTabBadge,.tabs button[data-screen="alerts"] .notify{display:none!important}
+.svgicon,.setting-icon svg,.tool-icon svg,.tile .ico svg{filter:drop-shadow(0 0 3px #d94cff) drop-shadow(0 0 7px #8a1cff)}
+.z11s{width:23px;height:23px;fill:none;stroke:#f6e8ff;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;filter:drop-shadow(0 0 3px #d94cff) drop-shadow(0 0 7px #8a1cff);vertical-align:middle}
+.z11c{border:1px solid #8b20ff66;border-radius:18px;background:#150b22;color:#fff;margin:10px 0;padding:14px}.z11c summary{font-weight:700;cursor:pointer}.z11c p{color:#cbbbdc;line-height:1.5;margin:10px 0 0}
+#z11i{position:fixed;inset:0;z-index:6800;background:#000b;display:flex;align-items:flex-end}#z11i>div{width:100%;max-height:80vh;overflow:auto;background:#14091f;border:1px solid #8b20ff;border-radius:22px 22px 0 0;padding:18px;color:#fff;white-space:pre-line;line-height:1.55}
+.z11b{border:0;border-radius:14px;padding:11px 16px;margin:10px 8px 0 0;color:#fff;font-weight:700;background:linear-gradient(135deg,#8b10ff,#e016dc)}
+</style>
+<script id="zyra-v710-js">
+(function(){
+ const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
+ const say=t=>window.toast?.(t);
+ // janelas de informação no estilo da ZYRA (sem a caixa do navegador)
+ const ABOUT='ZYRA — Criar, não só pensar.\nConnect to the World.\n\nUma rede social para partilhar publicações e Loops, criar Páginas e grupos, conversar e descobrir produtos no Marketplace.';
+ window.showSettingInfo=(title,text)=>{document.getElementById('z11i')?.remove();const w=el('div'),b=el('div'),ok=el('button','z11b','Fechar');w.id='z11i';ok.type='button';ok.onclick=()=>w.remove();w.onclick=e=>{if(e.target===w)w.remove()};
+  const body=/Sobre/i.test(title)?ABOUT:/Bloqueios/i.test(title)?'Consulte a sua lista em "Utilizadores bloqueados".':String(text||'').replace(/\\n/g,'\n').replace(/[^.\n]*(demonstração|protótipo)[^.\n]*\.?/gi,'').trim();
+  b.append(el('h3','',title),el('div','',body),ok);w.append(b);document.body.append(w)};
+ const HELP=[['Como publico uma foto ou um texto?','Toque no botão + e escolha "Foto / publicação". Escreva, adicione a foto e toque em Publicar.'],
+  ['Como publico um Loop?','Toque em + e escolha "Loop / vídeo". Siga os 4 passos. O vídeo pode ter até 9 MB.'],
+  ['Como crio uma Página?','Em Configurações, no cartão Páginas, toque em "Criar Página" e siga os passos.'],
+  ['Como troco entre o perfil e a Página?','Use "Trocar de conta", ou o botão "Usar Página" dentro da Página. Para voltar, toque em "Meu perfil".'],
+  ['Como comento, respondo e menciono?','Abra os comentários. Toque no coração para adorar, em "Responder" para responder, e escreva @ seguido do nome para mencionar.'],
+  ['Como crio ou entro num grupo?','Abra Grupos e toque em "Criar", ou abra um grupo e toque em "Participar". Grupos privados precisam de aprovação.'],
+  ['Como peço o selo de verificação?','Perfil: Configurações, "Verificação de perfil". Página: Painel Profissional, "Estado da Página". O documento é apagado depois da análise.'],
+  ['Como ativo as notificações?','Em Configurações toque em "Ativar notificações" e permita. No iPhone, adicione primeiro a ZYRA ao ecrã principal.'],
+  ['Esqueci a palavra-passe','No ecrã de entrada, toque em "Esqueci a palavra-passe" e use o código enviado para o seu e-mail.'],
+  ['Como bloqueio ou denuncio?','Nos três pontos de uma Página ou publicação, escolha "Bloquear" ou "Denunciar".']];
+ const help=document.getElementById('help');
+ if(help){help.replaceChildren(el('h2','title','Centro de ajuda'));const q=el('input','z11c');q.placeholder='Pesquisar na ajuda';q.style.width='100%';help.append(q);
+  const cards=HELP.map(([t,a])=>{const d=el('details','z11c');d.append(el('summary','',t),el('p','',a));help.append(d);return d});q.oninput=()=>cards.forEach(c=>c.hidden=!c.textContent.toLowerCase().includes(q.value.toLowerCase()))}
+ // emojis usados como ícones passam a néon
+ const I={'📲':'M7 3h10v18H7zM11 18h2','🟢':'M4 20l1.5-4.5A9 9 0 1 1 9 19zM9 8c0 4 3 7 7 7','✈️':'M22 3L2 10l9 3 3 9zM11 13L22 3','📘':'M14 8h3V4h-3a4 4 0 0 0-4 4v3H7v4h3v6h4v-6h3l1-4h-4V8z','🔗':'M10 14l4-4M9 7l2-2a5 5 0 0 1 7 7l-2 2M15 17l-2 2a5 5 0 0 1-7-7l2-2','💔':'M12 20L4 12c-2-2-2-6 1-7s5 0 7 3l-2 4 3 2-2 4M12 8c2-3 4-4 7-3s3 5 1 7l-8 8','⬇️':'M12 4v12M7 11l5 5 5-5M5 20h14','➕':'M12 3a9 9 0 1 0 .1 0M12 8v8M8 12h8','❓':'M12 3a9 9 0 1 0 .1 0M9 9a3 3 0 1 1 4 3c-1 1-1 1-1 2M12 17v.1','✎':'M4 20h4L19 9l-4-4L4 16z','⌫':'M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14','🚩':'M5 21V4h11l-2 4 2 4H5','👥':'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21c0-7 14-7 14 0M16 4a4 4 0 0 1 0 7M18 15c3 1 4 3 4 6','🔊':'M4 9h4l5-4v14l-5-4H4zM17 9c2 2 2 4 0 6','⏩':'M4 6l8 6-8 6zM13 6l8 6-8 6z','⛶':'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5','🚫':'M12 3a9 9 0 1 0 .1 0M6 6l12 12','🖼':'M4 4h16v16H4zM4 17l5-5 4 4 3-3 4 4','🎬':'M4 9h16v11H4zM4 9l2-5 14 3','🚀':'M12 3c4 3 5 8 3 13H9C7 11 8 6 12 3zM9 16l-3 4M15 16l3 4M12 9v.1','📊':'M5 21V10M12 21V3M19 21v-7','💬':'M4 5h16v11H9l-5 4z','🔔':'M6 17v-6a6 6 0 0 1 12 0v6l2 2H4zM10 22h4','🛒':'M3 4h3l2 11h10l3-8H7M9 20h.1M18 20h.1','📄':'M6 3h9l4 4v14H6zM14 3v5h5','👤':'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c0-7 16-7 16 0','▶':'M8 5l11 7-11 7z','🔥':'M12 3c1 5 6 6 6 11a6 6 0 0 1-12 0c0-3 2-4 3-6 1 2 2 2 3 2z','⚙️':'M12 9a3 3 0 1 0 .1 0M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2','🔒':'M6 11h12v10H6zM8 11V8a4 4 0 0 1 8 0v3','🌐':'M12 3a9 9 0 1 0 .1 0M3 12h18M12 3c4 4 4 14 0 18M12 3c-4 4-4 14 0 18','♥':'M12 20L4 12c-2-2-2-6 1-7s5 0 7 3c2-3 4-4 7-3s3 5 1 7z','◆':'M3 12V4h8l10 10-7 7z','▣':'M4 10v10h16V10M3 10l2-6h14l2 6z','⬟':'M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6z','◇':'M12 3l8 9-8 9-8-9z','♙':'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c0-7 16-7 16 0','⊘':'M12 3a9 9 0 1 0 .1 0M6 6l12 12','ⓘ':'M12 3a9 9 0 1 0 .1 0M12 11v6M12 7v.1','⇥':'M14 4h6v16h-6M3 12h11M10 8l4 4-4 4','◎':'M12 3a9 9 0 1 0 .1 0M12 9a3 3 0 1 0 .1 0','☑':'M4 4h16v16H4zM8 12l3 3 5-6','?':'M12 3a9 9 0 1 0 .1 0M9 9a3 3 0 1 1 4 3c-1 1-1 1-1 2M12 17v.1'};
+ const icons=()=>document.querySelectorAll('button i,#z96 i,#z11 i,.setting-icon,.tool-icon,.ico,.zyra-market-action>span:first-child,.zyra-action-icon').forEach(n=>{if(n.children.length)return;const t=n.textContent.trim(),d=I[t]||I[t+'️']||I[t.replace('️','')];if(!d)return;n.innerHTML='<svg class="z11s" viewBox="0 0 24 24"><path d="'+d+'"/></svg>'});
+ // textos de "demonstração" que ficaram no ecrã
+ const clean=()=>{document.querySelectorAll('#settings small,#settings p').forEach(n=>{if(!n.children.length&&/nesta demonstração/.test(n.textContent))n.textContent=n.textContent.replace(' nesta demonstração','')})};
+ // botão para testar as notificações e ver o motivo de uma falha
+ const set=document.getElementById('settings');
+ if(set){const c=el('div','card'),b=el('button','z11b','Testar notificação'),out=el('p','','Toque e saia da aplicação: o aviso chega em poucos segundos.');b.type='button';
+  b.onclick=async()=>{b.disabled=true;out.textContent='A enviar… pode sair da aplicação.';try{const r=await socialRequest('/api/push/test','POST',{});out.textContent=r.sent?'Enviado. Se não apareceu, veja se o telemóvel permite notificações do navegador.':'O envio falhou (código '+r.errors.join(', ')+'). Desative e ative as notificações deste site.'}catch(e){out.textContent=e.message}b.disabled=false};
+  c.append(el('b','','Diagnóstico de notificações'),out,b);set.append(c)}
+ let wait=0;new MutationObserver(()=>{if(!wait)wait=setTimeout(()=>{wait=0;icons();clean()},350)}).observe(document.body,{childList:true,subtree:true});icons();clean();
+})();
+</script>
+"""
+HTML = HTML.replace('</body></html>', _Z110_UI + '</body></html>', 1)
 
 if __name__ == "__main__":
     init_db()
