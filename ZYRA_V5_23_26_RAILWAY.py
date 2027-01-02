@@ -963,7 +963,7 @@ class ZYRAHandler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
         self.send_header("X-Frame-Options", "DENY")
-        self.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+        self.send_header("Permissions-Policy", "camera=(self), microphone=(), geolocation=()")
         if cookie:
             self.send_header("Set-Cookie", "zyra_session=" + cookie + "; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000")
         elif clear_cookie:
@@ -1045,7 +1045,7 @@ class ZYRAHandler(BaseHTTPRequestHandler):
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
             self.send_header("X-Frame-Options", "DENY")
-            self.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+            self.send_header("Permissions-Policy", "camera=(self), microphone=(), geolocation=()")
             self.end_headers()
             self.wfile.write(body)
             return
@@ -12551,6 +12551,7 @@ ZYRAHandler.do_POST=_reg_post
 def _z47_tables(db):
     _reg_tables(db)
     db.execute('CREATE TABLE IF NOT EXISTS z47_requests(page_id INTEGER PRIMARY KEY, status TEXT, doc TEXT, at REAL)')
+    _z150_column(db, 'z47_requests')
     db.execute('CREATE TABLE IF NOT EXISTS z47_done(id INTEGER PRIMARY KEY)')
     # uma única vez: os selos escolhidos sem autorização deixam de valer
     if db.execute('INSERT OR IGNORE INTO z47_done VALUES(1)').rowcount:
@@ -12575,7 +12576,7 @@ def _z47_route(self, post):
                 self.send_json(200, {'names': [r['name'] for r in rows]}); return
             if not post and data.get('list'):
                 if not admin: self.send_json(403, {'error': 'Acesso reservado à equipa ZYRA.'}); return
-                rows = db.execute("SELECT r.page_id,r.doc,p.name,u.name AS owner,u.email FROM z47_requests r JOIN zyra_pages p ON p.id=r.page_id JOIN auth_users u ON u.id=p.owner_id WHERE r.status='pending' ORDER BY r.at LIMIT 20").fetchall()
+                rows = db.execute("SELECT r.page_id,r.doc,r.selfie,p.name,u.name AS owner,u.email FROM z47_requests r JOIN zyra_pages p ON p.id=r.page_id JOIN auth_users u ON u.id=p.owner_id WHERE r.status='pending' ORDER BY r.at LIMIT 20").fetchall()
                 self.send_json(200, {'requests': [dict(r) for r in rows]}); return
             pid = int(data.get('page_id', 0))
             page = db.execute('SELECT id,name,owner_id FROM zyra_pages WHERE id=?', (pid,)).fetchone()
@@ -12588,17 +12589,18 @@ def _z47_route(self, post):
                 if not current or current['status'] != 'pending': self.send_json(400, {'error': 'Pedido já tratado.'}); return
                 status = 'active' if data['approve'] else 'refused'
                 # o documento é apagado assim que há decisão
-                db.execute('UPDATE z47_requests SET status=?,doc=NULL,at=? WHERE page_id=?', (status, time.time(), pid))
+                db.execute('UPDATE z47_requests SET status=?,doc=NULL,selfie=NULL,at=? WHERE page_id=?', (status, time.time(), pid))
                 db.execute('INSERT OR REPLACE INTO zyra_page_seal VALUES(?,?,?)', (pid, status, time.time()))
                 note(page['owner_id'], ('O selo de verificação foi aprovado para ' if data['approve'] else 'O pedido de selo foi recusado para ') + page['name'] + '.')
                 self.send_json(200, {'status': status}); return
             if page['owner_id'] != user['id']: self.send_json(403, {'error': 'Sem permissão.'}); return
             if post:
                 doc = str(data.get('doc', ''))
-                if not doc.startswith('data:image/jpeg;base64,') or len(doc) > 2_000_000:
-                    self.send_json(400, {'error': 'Envia uma foto da frente do documento.'}); return
+                selfie = str(data.get('selfie', ''))
+                if not _z150_photo(doc): self.send_json(400, {'error': 'Envia uma foto da frente do documento.'}); return
+                if not _z150_photo(selfie): self.send_json(400, {'error': 'Falta a selfie a segurar o documento.'}); return
                 if current and current['status'] in ('pending', 'active'): self.send_json(400, {'error': 'Já existe um pedido para esta Página.'}); return
-                db.execute("INSERT OR REPLACE INTO z47_requests VALUES(?,'pending',?,?)", (pid, doc, time.time()))
+                db.execute("INSERT OR REPLACE INTO z47_requests(page_id,status,doc,at,selfie) VALUES(?,'pending',?,?,?)", (pid, doc, time.time(), selfie))
                 for u in db.execute('SELECT id,email,name FROM auth_users').fetchall():
                     if _zyra_admin_allowed(dict(u)): note(u['id'], 'Novo pedido de selo: ' + page['name'])
                 self.send_json(200, {'status': 'pending'}); return
@@ -12626,18 +12628,15 @@ _Z47_UI = r"""
   const text={off:'Pedir verificação',pending:'Em revisão',active:'Aprovado',refused:'Recusado · podes pedir outra vez'};
   v.append(item('star','Selo de verificação',text[st],st==='active'?'#3ddc6a':st==='pending'?'#ffb14a':'#9a8aab',()=>{
    if(st==='active'||st==='pending')return sheet('Selo de verificação',el('p','',text[st]));
-   const box=el('div','z30'),file=el('input'),view=el('img');file.type='file';file.accept='image/*';view.hidden=true;let doc='';
-   file.onchange=async()=>{try{doc=await shrink(file.files[0]);view.src=doc;view.hidden=false}catch(e){say(e.message)}};
-   box.append(el('p','','Envie apenas uma fotografia da frente do seu documento de identidade. A fotografia serve só para a verificação e será eliminada automaticamente após a revisão. Receberá uma notificação em breve.'),file,view);
-   btn(box,'Enviar pedido',async b=>{if(!doc)return say('Escolhe a foto do documento.');b.disabled=true;try{await socialRequest(U,'POST',{page_id:id,doc});st='pending';box.replaceChildren(el('p','','Pedido enviado. Receberá uma notificação em breve.'))}catch(e){b.disabled=false;throw e}});
+   const box=el('div','z30');window.zyraSealForm(box,async(doc,selfie)=>{await socialRequest(U,'POST',{page_id:id,doc,selfie});st='pending';box.replaceChildren(el('p','','Pedido enviado. Receberá uma notificação em breve.'))});
    sheet('Selo de verificação',box)}))};
  // ecrã do ADM, fora do Painel de Administração
  const set=document.getElementById('settings');
  if(set){const card=el('div','card z30'),list=el('div');card.hidden=true;
   const load=async()=>{let d;try{d=await socialRequest(U+'?list=1')}catch(e){card.hidden=true;return}list.replaceChildren();
    if(!d.requests.length)list.append(el('p','','Sem pedidos pendentes.'));
-   d.requests.forEach(r=>{const c=el('div'),img=el('img');img.src=r.doc;img.hidden=true;c.append(el('b','',r.name),el('p','',r.owner+' · '+r.email));
-    btn(c,'Ver documento',()=>{img.hidden=!img.hidden});c.append(img);
+   d.requests.forEach(r=>{const c=el('div'),img=window.zyraSealPhotos(r);img.hidden=true;c.append(el('b','',r.name),el('p','',r.owner+' · '+r.email));
+    btn(c,'Ver documento e selfie',()=>{img.hidden=!img.hidden});c.append(img);
     const decide=ok=>socialRequest(U,'POST',{page_id:r.page_id,approve:ok}).then(()=>{names=null;return load()});
     btn(c,'Aceitar',()=>decide(true));btn(c,'Recusar',()=>decide(false));list.append(c)})};
   card.append(el('b','','Pedidos de selo de verificação'),list);set.append(card);
@@ -12656,9 +12655,17 @@ _Z47_UI = r"""
 """
 HTML = HTML.replace('</body></html>', _Z47_UI + '</body></html>', 1)
 
+def _z150_column(db, table):
+    if 'selfie' not in [r[1] for r in db.execute('PRAGMA table_info(%s)' % table).fetchall()]:
+        db.execute('ALTER TABLE %s ADD COLUMN selfie TEXT' % table)
+
+def _z150_photo(value):
+    return value.startswith('data:image/jpeg;base64,') and len(value) <= 2_000_000
+
 def _z50_tables(db):
     db.execute('CREATE TABLE IF NOT EXISTS z50_clikes(post_id INTEGER, ckey TEXT, user_id INTEGER, PRIMARY KEY(post_id,ckey,user_id))')
     db.execute('CREATE TABLE IF NOT EXISTS z50_user_seal(user_id INTEGER PRIMARY KEY, status TEXT, doc TEXT, at REAL)')
+    _z150_column(db, 'z50_user_seal')
     db.execute('CREATE TABLE IF NOT EXISTS z101_acts(post_id INTEGER, actor TEXT, kind TEXT, name TEXT, body TEXT, key TEXT, PRIMARY KEY(post_id,actor,kind,key))')
 
 _Z50_PREV_GET, _Z50_PREV_POST = ZYRAHandler.do_GET, ZYRAHandler.do_POST
@@ -12710,21 +12717,23 @@ def _z50_route(self, post):
                 db.execute("INSERT INTO notifications(user_id,actor_id,kind,entity_id,body,created_at) VALUES(?,?,'selo',0,?,?)", (to, user['id'], text, time.time()))
             if data.get('list'):
                 if not admin: self.send_json(403, {'error': 'Acesso reservado à equipa ZYRA.'}); return
-                rows = db.execute("SELECT s.user_id,s.doc,u.name,u.email FROM z50_user_seal s JOIN auth_users u ON u.id=s.user_id WHERE s.status='pending' ORDER BY s.at LIMIT 20").fetchall()
+                rows = db.execute("SELECT s.user_id,s.doc,s.selfie,u.name,u.email FROM z50_user_seal s JOIN auth_users u ON u.id=s.user_id WHERE s.status='pending' ORDER BY s.at LIMIT 20").fetchall()
                 self.send_json(200, {'requests': [dict(r) for r in rows]}); return
             if post and 'approve' in data:
                 if not admin: self.send_json(403, {'error': 'Acesso reservado à equipa ZYRA.'}); return
                 target = int(data['user_id']); status = 'active' if data['approve'] else 'refused'
-                if not db.execute("UPDATE z50_user_seal SET status=?,doc=NULL,at=? WHERE user_id=? AND status='pending'", (status, time.time(), target)).rowcount:
+                if not db.execute("UPDATE z50_user_seal SET status=?,doc=NULL,selfie=NULL,at=? WHERE user_id=? AND status='pending'", (status, time.time(), target)).rowcount:
                     self.send_json(400, {'error': 'Pedido já tratado.'}); return
                 note(target, 'O teu perfil foi verificado.' if data['approve'] else 'O pedido de selo do teu perfil foi recusado.')
                 self.send_json(200, {'status': status}); return
             current = db.execute('SELECT status FROM z50_user_seal WHERE user_id=?', (user['id'],)).fetchone()
             if post:
                 doc = str(data.get('doc', ''))
-                if not doc.startswith('data:image/jpeg;base64,') or len(doc) > 2_000_000: self.send_json(400, {'error': 'Envia uma foto da frente do documento.'}); return
+                selfie = str(data.get('selfie', ''))
+                if not _z150_photo(doc): self.send_json(400, {'error': 'Envia uma foto da frente do documento.'}); return
+                if not _z150_photo(selfie): self.send_json(400, {'error': 'Falta a selfie a segurar o documento.'}); return
                 if current and current['status'] in ('pending', 'active'): self.send_json(400, {'error': 'Já existe um pedido.'}); return
-                db.execute("INSERT OR REPLACE INTO z50_user_seal VALUES(?,'pending',?,?)", (user['id'], doc, time.time()))
+                db.execute("INSERT OR REPLACE INTO z50_user_seal(user_id,status,doc,at,selfie) VALUES(?,'pending',?,?,?)", (user['id'], doc, time.time(), selfie))
                 for u in db.execute('SELECT id,email,name FROM auth_users').fetchall():
                     if _zyra_admin_allowed(dict(u)): note(u['id'], 'Novo pedido de selo de perfil.')
                 self.send_json(200, {'status': 'pending'}); return
@@ -12775,13 +12784,12 @@ _Z50_UI = r"""
   const st=(await api('/api/zyra/userverify')).status.toString(),w=page('Verificação de perfil');
   if(st==='active'||st==='pending')return w.append(el('p','',st==='active'?'O teu perfil está verificado.':'O seu pedido está em revisão. Receberá uma notificação em breve.'));
   if(st==='refused')w.append(el('p','','O pedido anterior foi recusado. Podes enviar outra vez.'));
-  w.append(el('p','','Envie apenas uma fotografia da frente do seu documento de identidade. A fotografia serve só para a verificação e será eliminada automaticamente após a revisão. Receberá uma notificação em breve.'));let doc='';photo(w,1400,d=>doc=d);
-  btn(w,'Enviar pedido',async b=>{if(!doc)return say('Escolhe a foto do documento.');b.disabled=true;try{await api('/api/zyra/userverify','POST',{doc});w.remove();say('Pedido enviado. Receberá uma notificação em breve.')}catch(e){b.disabled=false;throw e}})}
+  window.zyraSealForm(w,async(doc,selfie)=>{await api('/api/zyra/userverify','POST',{doc,selfie});w.remove();say('Pedido enviado. Receberá uma notificação em breve.')})}
  // pedidos de perfil no mesmo ecrã do ADM que os das Páginas
  const set=document.getElementById('settings');
  if(set){const box=el('div','card'),list=el('div');box.hidden=true;box.append(el('b','','Pedidos de selo de perfis'),list);set.append(box);
   const load=async()=>{let d;try{d=await api('/api/zyra/userverify?list=1')}catch(e){box.hidden=true;return}list.replaceChildren();if(!d.requests.length)list.append(el('p','','Sem pedidos pendentes.'));
-   d.requests.forEach(r=>{const c=el('div'),img=el('img');img.src=r.doc;img.hidden=true;img.style.width='100%';c.append(el('b','',r.name),el('p','',r.email));btn(c,'Ver documento',()=>{img.hidden=!img.hidden});c.append(img);
+   d.requests.forEach(r=>{const c=el('div'),img=window.zyraSealPhotos(r);img.hidden=true;c.append(el('b','',r.name),el('p','',r.email));btn(c,'Ver documento e selfie',()=>{img.hidden=!img.hidden});c.append(img);
     [['Aceitar',true],['Recusar',false]].forEach(([t,a])=>btn(c,t,()=>api('/api/zyra/userverify','POST',{user_id:r.user_id,approve:a}).then(load)));list.append(c)})};
   new MutationObserver(()=>{const on=set.classList.contains('active');if(on&&!set.dataset.z50)load();set.dataset.z50=on?'1':''}).observe(set,{attributes:true,attributeFilter:['class']})}
  // comentários das Páginas: balões, curtir, responder e menção
@@ -13071,7 +13079,7 @@ def _z90_route(self, post):
                 status = {'approve': 'active', 'refuse': 'refused', 'revoke': 'off'}[act]
                 before = 'active' if act == 'revoke' else 'pending'
                 # o documento é apagado assim que há decisão
-                if not db.execute('UPDATE %s SET status=?,doc=NULL,at=? WHERE %s=? AND status=?' % (table, key), (status, time.time(), target, before)).rowcount:
+                if not db.execute('UPDATE %s SET status=?,doc=NULL,selfie=NULL,at=? WHERE %s=? AND status=?' % (table, key), (status, time.time(), target, before)).rowcount:
                     self.send_json(400, {'error': 'Pedido já tratado.'}); return
                 owner, label = target, 'o seu perfil'
                 if kind == 'page':
@@ -13082,8 +13090,8 @@ def _z90_route(self, post):
                 text = {'approve': 'Parabéns! O selo de verificação foi aprovado para %s.', 'refuse': 'O pedido de selo para %s não foi aprovado.', 'revoke': 'O selo de verificação de %s foi removido.'}[act] % label
                 db.execute("INSERT INTO notifications(user_id,actor_id,kind,entity_id,body,created_at) VALUES(?,?,'selo',?,?,?)", (owner, user['id'], target, text + (' Motivo: ' + reason if reason else ''), time.time()))
                 self.send_json(200, {'ok': True}); return
-            items = [dict(r) for r in db.execute("SELECT 'page' AS kind,r.page_id AS id,p.name,u.name AS owner,u.email,r.status,r.doc,r.at FROM z47_requests r JOIN zyra_pages p ON p.id=r.page_id JOIN auth_users u ON u.id=p.owner_id").fetchall()]
-            items += [dict(r) for r in db.execute("SELECT 'user' AS kind,s.user_id AS id,u.name,u.name AS owner,u.email,s.status,s.doc,s.at FROM z50_user_seal s JOIN auth_users u ON u.id=s.user_id").fetchall()]
+            items = [dict(r) for r in db.execute("SELECT 'page' AS kind,r.page_id AS id,p.name,u.name AS owner,u.email,r.status,r.doc,r.selfie,r.at FROM z47_requests r JOIN zyra_pages p ON p.id=r.page_id JOIN auth_users u ON u.id=p.owner_id").fetchall()]
+            items += [dict(r) for r in db.execute("SELECT 'user' AS kind,s.user_id AS id,u.name,u.name AS owner,u.email,s.status,s.doc,s.selfie,s.at FROM z50_user_seal s JOIN auth_users u ON u.id=s.user_id").fetchall()]
             items.sort(key=lambda x: x['at'] or 0, reverse=True)
             self.send_json(200, {'items': items[:200]})
     except (KeyError, ValueError, TypeError):
@@ -13120,9 +13128,9 @@ html body .z9e{display:flex;align-items:center;gap:12px;width:100%;margin:12px 0
    function fill(){
     const found=items.filter(x=>x.status===tab&&(kind==='all'||x.kind===kind)&&(x.name+' '+x.email).toLowerCase().includes(q.toLowerCase()));
     list.replaceChildren(...(found.length?found.map(x=>{const c=el('div','z9i'),acts=el('div','z9q');c.append(el('b','',(x.kind==='page'?'📄 ':'👤 ')+x.name),el('p','',x.owner+' · '+x.email),el('p','',new Date(x.at*1000).toLocaleString('pt-PT')));
-     if(x.status==='pending'){const img=el('img');img.src=x.doc;img.hidden=true;c.append(img);let seen=false;
-      btn(acts,'🔍 Ver documento',()=>{img.hidden=!img.hidden;seen=true;ok.disabled=false;ok.style.opacity=1});
-      const ok=btn(acts,'✔ Aprovar',b=>{if(!seen)return say('Abra primeiro o documento.');b.replaceWith(btn(acts,'Confirmar aprovação',()=>decide(x,'approve'),'go'))},'go');ok.style.opacity=.5;
+     if(x.status==='pending'){const img=window.zyraSealPhotos(x);img.hidden=true;c.append(img);let seen=false;
+      btn(acts,'🔍 Ver documento e selfie',()=>{img.hidden=!img.hidden;seen=true;ok.disabled=false;ok.style.opacity=1});
+      const ok=btn(acts,'✔ Aprovar',b=>{if(!seen)return say('Abra primeiro o documento e a selfie.');b.replaceWith(btn(acts,'Confirmar aprovação',()=>decide(x,'approve'),'go'))},'go');ok.style.opacity=.5;
       btn(acts,'✕ Recusar',b=>{b.remove();const r=el('input');r.placeholder='Motivo (opcional, o utilizador vê)';c.append(r);btn(c,'Confirmar recusa',()=>decide(x,'refuse',r.value))})}
      if(x.status==='active')btn(acts,'Remover selo',b=>{b.replaceWith(btn(acts,'Confirmar remoção',()=>decide(x,'revoke')))});
      c.append(acts);return c}):[el('p','','Nada nesta lista.')]))}
@@ -13457,7 +13465,7 @@ HTML = HTML.replace('</body></html>', _Z80_UI + '</body></html>', 1)
 
 # ===== Políticas da ZYRA: Termos, Privacidade e Regras da Comunidade =====
 _ZYRA_LEGAL_CONTACT=os.environ.get('ZYRA_CONTACT_EMAIL','').strip()
-_ZYRA_LEGAL_UI='\n<style id="zyra-legal-css">\n#zyraLegal{position:fixed;inset:0;z-index:99995;overflow:auto;background:#0b060f;color:#eee3f7;padding:0 max(20px,calc(50% - 300px)) 40px;line-height:1.6;text-align:left}\n#zyraLegal header{position:sticky;top:0;background:#0b060f;padding:16px 0 10px;display:flex;align-items:center;gap:14px}\n#zyraLegal header button{background:none;border:0;color:#c45cff;font-size:28px;padding:0 6px}\n#zyraLegal h2{margin:0;font-size:20px;color:#fff}#zyraLegal h3{margin:22px 0 4px;font-size:15px;color:#d29bff}\n#zyraLegal p{margin:0;font-size:14px}\n#zyraLegalAccept{font-size:12px;color:#a996b8;text-align:center;margin:18px 0 0;clear:both;line-height:1.7}\n#zyraLegalAccept a{color:#c45cff;font-weight:700}\n</style>\n<script>\n(function(){\n const DOCS=__DOCS__,CONTACT=__CONTACT__;\n window.zyraLegal=function(key){\n  const [title,parts]=DOCS[key];document.getElementById(\'zyraLegal\')?.remove();\n  const box=document.createElement(\'div\');box.id=\'zyraLegal\';box.setAttribute(\'role\',\'dialog\');\n  const head=document.createElement(\'header\'),back=document.createElement(\'button\'),h=document.createElement(\'h2\');\n  back.type=\'button\';back.textContent=\'‹\';back.setAttribute(\'aria-label\',\'Voltar\');back.onclick=()=>box.remove();h.textContent=title;head.append(back,h);box.append(head);\n  const add=(tag,text)=>{const e=document.createElement(tag);e.textContent=text;box.append(e)};\n  add(\'p\',\'ZYRA · Em vigor desde 1 de Janeiro de 2027\');\n  parts.forEach(([t,x])=>{add(\'h3\',t);add(\'p\',x)});\n  add(\'h3\',\'Contacto\');add(\'p\',CONTACT?\'Escreva para \'+CONTACT+\' ou use o centro de ajuda.\':\'Use o centro de ajuda da aplicação.\');\n  document.body.append(box);\n };\n const link=k=>\'<a href="#" data-legal="\'+k+\'">\'+DOCS[k][0]+\'</a>\';\n function place(){\n  const form=document.getElementById(\'authForm\');\n  if(form&&!document.getElementById(\'zyraLegalAccept\')){\n   const p=document.createElement(\'p\');p.id=\'zyraLegalAccept\';p.innerHTML=\'Ao usar a ZYRA aceita os \'+link(\'termos\')+\', a \'+link(\'privacidade\')+\' e as \'+link(\'regras\')+\'.\';\n   form.parentNode.append(p);\n  }\n  const set=document.getElementById(\'settings\');\n  if(set&&!document.getElementById(\'zyraLegalGroup\')){\n   const g=document.createElement(\'div\');g.className=\'settings-group\';g.id=\'zyraLegalGroup\';\n   g.innerHTML=\'<h3>Políticas da ZYRA</h3>\'+Object.keys(DOCS).map(k=>\'<button type="button" class="setting-row" data-legal="\'+k+\'"><span class="setting-icon">§</span><span><b>\'+DOCS[k][0]+\'</b></span><span class="chev">›</span></button>\').join(\'\');\n   set.append(g);\n  }\n }\n document.addEventListener(\'click\',e=>{const t=e.target.closest&&e.target.closest(\'[data-legal]\');if(t){e.preventDefault();e.stopPropagation();window.zyraLegal(t.dataset.legal)}else setTimeout(place,300)},true);\n window.addEventListener(\'load\',()=>{place();setTimeout(place,1500)});\n})();\n</script>\n'.replace('__DOCS__','{"termos": ["Termos de Uso", [["Bem-vindo à ZYRA", "A ZYRA é uma rede social para publicar, conversar, criar Loops, gerir Páginas, participar em Grupos e anunciar no Marketplace. Ao criar conta ou usar a ZYRA, aceita estes Termos, a Política de Privacidade e as Regras da Comunidade."], ["Quem pode usar", "É preciso ter pelo menos 13 anos. Os menores de 18 anos devem usar a ZYRA com autorização de um responsável. Os dados do registo devem ser verdadeiros."], ["A sua conta", "A conta é pessoal. Guarde a palavra-passe e os códigos de recuperação só para si: a ZYRA nunca lhos pede por mensagem. É responsável pelo que for feito na sua conta."], ["O que publica é seu", "As suas fotografias, vídeos e textos continuam a ser seus. Autoriza a ZYRA a guardá-los e a mostrá-los a quem escolher, apenas para o serviço funcionar. Publique só o que tem direito de partilhar."], ["Páginas e Grupos", "Quem cria ou gere uma Página ou um Grupo responde pelo que aí é publicado em seu nome e pelas pessoas a quem dá acesso."], ["Marketplace", "Os negócios são feitos entre comprador e vendedor. A ZYRA não vende os produtos, não recebe pagamentos nem garante entregas. Veja o produto antes de pagar e desconfie de pedidos de pagamento antecipado."], ["Verificação", "O selo é atribuído após análise de um documento e pode ser retirado em caso de fraude ou violação das regras. Não significa que a ZYRA recomenda a pessoa ou a Página."], ["Moderação", "Podemos remover conteúdo, limitar funções, suspender ou eliminar contas que violem estas regras ou a lei."], ["Disponibilidade", "A ZYRA está em desenvolvimento e pode ter falhas, interrupções ou mudanças. Guarde uma cópia do que for importante para si."], ["Lei aplicável", "Aplicam-se as leis em vigor, sem retirar os direitos que a lei do seu país lhe garante. Avisaremos na aplicação quando houver alterações importantes."]]], "privacidade": ["Política de Privacidade", [["Dados que nos dá", "Nome, ano de nascimento, continente, país, cidade, telemóvel, e-mail e palavra-passe (guardada apenas em forma cifrada irreversível). Também o perfil, publicações, comentários, mensagens, anúncios e pedidos de ajuda."], ["Dados do uso", "Reações, ligações a pessoas e Páginas, visualizações de histórias e Loops, presença, preferências e denúncias."], ["Para que servem", "Criar e proteger a conta, mostrar conteúdo, entregar mensagens e notificações, recuperar o acesso, mostrar estatísticas e aplicar as regras. Não vendemos os seus dados."], ["Quem vê", "O que publica é visto conforme a privacidade escolhida. Perfis, Páginas, comentários e anúncios podem ser vistos por outros utilizadores. A equipa ZYRA pode consultar o que for necessário para segurança, apoio e cumprimento da lei."], ["Mensagens", "São reservadas aos participantes, mas não têm cifragem de ponta a ponta. A equipa pode aceder quando a segurança ou a lei o exigirem. Não envie palavras-passe nem dados bancários."], ["Documentos de verificação", "Servem só para a verificação e são eliminados da base de dados principal depois da decisão. Cópias de segurança podem conservá-los por mais algum tempo."], ["Serviços de apoio", "Contamos com prestadores de alojamento e de envio de e-mail. Os dados podem, por isso, ser tratados em países diferentes do seu."], ["No seu aparelho", "Usamos um cookie de sessão e armazenamento local para manter a sessão, as preferências e o carrinho. A ZYRA não pede a sua localização GPS."], ["Quanto tempo", "Guardamos os dados enquanto a conta existir ou enquanto forem necessários por segurança ou obrigação legal. As histórias deixam de ser visíveis após 24 horas."], ["Os seus direitos", "Conforme a lei do seu país, pode pedir acesso, correcção ou eliminação dos seus dados e opor-se ao seu tratamento. Para eliminar a conta, contacte-nos. Pode também reclamar junto da autoridade de protecção de dados competente."]]], "regras": ["Regras da Comunidade", [["Respeito primeiro", "Discorde sem humilhar. Não são permitidos insultos repetidos, perseguição, ameaças nem ataques por raça, etnia, religião, sexo, orientação sexual ou deficiência."], ["Protecção de menores", "Qualquer conteúdo ou contacto que explore ou sexualize menores leva à eliminação da conta e à comunicação às autoridades."], ["Sem violência nem nudez", "Não publique violência chocante, incentivo a fazer mal a si ou a outros, pornografia ou imagens íntimas sem consentimento."], ["Seja quem é", "Não se faça passar por outra pessoa, marca ou instituição."], ["Sem burlas", "São proibidos esquemas de dinheiro fácil, pedidos de códigos ou palavras-passe, produtos falsos, armas, drogas e outros artigos ilegais."], ["Sem spam", "Não repita publicações nem use contas falsas para ganhar seguidores, reações ou visualizações."], ["Vida privada", "Não divulgue morada, telefone, documentos ou conversas de outras pessoas sem autorização."], ["Denuncie", "Use «Denunciar» ou o centro de ajuda. Em caso de perigo imediato, contacte as autoridades. Se achar que uma decisão sobre si está errada, pode reclamar na aplicação."]]]}').replace('__CONTACT__',json.dumps(_ZYRA_LEGAL_CONTACT).replace('<','\\u003c'))
+_ZYRA_LEGAL_UI='\n<style id="zyra-legal-css">\n#zyraLegal{position:fixed;inset:0;z-index:99995;overflow:auto;background:#0b060f;color:#eee3f7;padding:0 max(20px,calc(50% - 300px)) 40px;line-height:1.6;text-align:left}\n#zyraLegal header{position:sticky;top:0;background:#0b060f;padding:16px 0 10px;display:flex;align-items:center;gap:14px}\n#zyraLegal header button{background:none;border:0;color:#c45cff;font-size:28px;padding:0 6px}\n#zyraLegal h2{margin:0;font-size:20px;color:#fff}#zyraLegal h3{margin:22px 0 4px;font-size:15px;color:#d29bff}\n#zyraLegal p{margin:0;font-size:14px}\n#zyraLegalAccept{font-size:12px;color:#a996b8;text-align:center;margin:18px 0 0;clear:both;line-height:1.7}\n#zyraLegalAccept a{color:#c45cff;font-weight:700}\n</style>\n<script>\n(function(){\n const DOCS=__DOCS__,CONTACT=__CONTACT__;\n window.zyraLegal=function(key){\n  const [title,parts]=DOCS[key];document.getElementById(\'zyraLegal\')?.remove();\n  const box=document.createElement(\'div\');box.id=\'zyraLegal\';box.setAttribute(\'role\',\'dialog\');\n  const head=document.createElement(\'header\'),back=document.createElement(\'button\'),h=document.createElement(\'h2\');\n  back.type=\'button\';back.textContent=\'‹\';back.setAttribute(\'aria-label\',\'Voltar\');back.onclick=()=>box.remove();h.textContent=title;head.append(back,h);box.append(head);\n  const add=(tag,text)=>{const e=document.createElement(tag);e.textContent=text;box.append(e)};\n  add(\'p\',\'ZYRA · Em vigor desde 1 de Janeiro de 2027\');\n  parts.forEach(([t,x])=>{add(\'h3\',t);add(\'p\',x)});\n  add(\'h3\',\'Contacto\');add(\'p\',CONTACT?\'Escreva para \'+CONTACT+\' ou use o centro de ajuda.\':\'Use o centro de ajuda da aplicação.\');\n  document.body.append(box);\n };\n const link=k=>\'<a href="#" data-legal="\'+k+\'">\'+DOCS[k][0]+\'</a>\';\n function place(){\n  const form=document.getElementById(\'authForm\');\n  if(form&&!document.getElementById(\'zyraLegalAccept\')){\n   const p=document.createElement(\'p\');p.id=\'zyraLegalAccept\';p.innerHTML=\'Ao usar a ZYRA aceita os \'+link(\'termos\')+\', a \'+link(\'privacidade\')+\' e as \'+link(\'regras\')+\'.\';\n   form.parentNode.append(p);\n  }\n  const set=document.getElementById(\'settings\');\n  if(set&&!document.getElementById(\'zyraLegalGroup\')){\n   const g=document.createElement(\'div\');g.className=\'settings-group\';g.id=\'zyraLegalGroup\';\n   g.innerHTML=\'<h3>Políticas da ZYRA</h3>\'+Object.keys(DOCS).map(k=>\'<button type="button" class="setting-row" data-legal="\'+k+\'"><span class="setting-icon">§</span><span><b>\'+DOCS[k][0]+\'</b></span><span class="chev">›</span></button>\').join(\'\');\n   set.append(g);\n  }\n }\n document.addEventListener(\'click\',e=>{const t=e.target.closest&&e.target.closest(\'[data-legal]\');if(t){e.preventDefault();e.stopPropagation();window.zyraLegal(t.dataset.legal)}else setTimeout(place,300)},true);\n window.addEventListener(\'load\',()=>{place();setTimeout(place,1500)});\n})();\n</script>\n'.replace('__DOCS__','{"termos": ["Termos de Uso", [["Bem-vindo à ZYRA", "A ZYRA é uma rede social para publicar, conversar, criar Loops, gerir Páginas, participar em Grupos e anunciar no Marketplace. Ao criar conta ou usar a ZYRA, aceita estes Termos, a Política de Privacidade e as Regras da Comunidade."], ["Quem pode usar", "É preciso ter pelo menos 13 anos. Os menores de 18 anos devem usar a ZYRA com autorização de um responsável. Os dados do registo devem ser verdadeiros."], ["A sua conta", "A conta é pessoal. Guarde a palavra-passe e os códigos de recuperação só para si: a ZYRA nunca lhos pede por mensagem. É responsável pelo que for feito na sua conta."], ["O que publica é seu", "As suas fotografias, vídeos e textos continuam a ser seus. Autoriza a ZYRA a guardá-los e a mostrá-los a quem escolher, apenas para o serviço funcionar. Publique só o que tem direito de partilhar."], ["Páginas e Grupos", "Quem cria ou gere uma Página ou um Grupo responde pelo que aí é publicado em seu nome e pelas pessoas a quem dá acesso."], ["Marketplace", "Os negócios são feitos entre comprador e vendedor. A ZYRA não vende os produtos, não recebe pagamentos nem garante entregas. Veja o produto antes de pagar e desconfie de pedidos de pagamento antecipado."], ["Verificação", "O selo é atribuído após análise de um documento de identidade e de uma selfie a segurá-lo (as duas fotografias são eliminadas depois da decisão) e pode ser retirado em caso de fraude ou violação das regras. Não significa que a ZYRA recomenda a pessoa ou a Página."], ["Moderação", "Podemos remover conteúdo, limitar funções, suspender ou eliminar contas que violem estas regras ou a lei."], ["Disponibilidade", "A ZYRA está em desenvolvimento e pode ter falhas, interrupções ou mudanças. Guarde uma cópia do que for importante para si."], ["Lei aplicável", "Aplicam-se as leis em vigor, sem retirar os direitos que a lei do seu país lhe garante. Avisaremos na aplicação quando houver alterações importantes."]]], "privacidade": ["Política de Privacidade", [["Dados que nos dá", "Nome, ano de nascimento, continente, país, cidade, telemóvel, e-mail e palavra-passe (guardada apenas em forma cifrada irreversível). Também o perfil, publicações, comentários, mensagens, anúncios e pedidos de ajuda."], ["Dados do uso", "Reações, ligações a pessoas e Páginas, visualizações de histórias e Loops, presença, preferências e denúncias."], ["Para que servem", "Criar e proteger a conta, mostrar conteúdo, entregar mensagens e notificações, recuperar o acesso, mostrar estatísticas e aplicar as regras. Não vendemos os seus dados."], ["Quem vê", "O que publica é visto conforme a privacidade escolhida. Perfis, Páginas, comentários e anúncios podem ser vistos por outros utilizadores. A equipa ZYRA pode consultar o que for necessário para segurança, apoio e cumprimento da lei."], ["Mensagens", "São reservadas aos participantes, mas não têm cifragem de ponta a ponta. A equipa pode aceder quando a segurança ou a lei o exigirem. Não envie palavras-passe nem dados bancários."], ["Documentos de verificação", "Servem só para a verificação e são eliminados da base de dados principal depois da decisão. Cópias de segurança podem conservá-los por mais algum tempo."], ["Serviços de apoio", "Contamos com prestadores de alojamento e de envio de e-mail. Os dados podem, por isso, ser tratados em países diferentes do seu."], ["No seu aparelho", "Usamos um cookie de sessão e armazenamento local para manter a sessão, as preferências e o carrinho. A ZYRA não pede a sua localização GPS."], ["Quanto tempo", "Guardamos os dados enquanto a conta existir ou enquanto forem necessários por segurança ou obrigação legal. As histórias deixam de ser visíveis após 24 horas."], ["Os seus direitos", "Conforme a lei do seu país, pode pedir acesso, correcção ou eliminação dos seus dados e opor-se ao seu tratamento. Para eliminar a conta, contacte-nos. Pode também reclamar junto da autoridade de protecção de dados competente."]]], "regras": ["Regras da Comunidade", [["Respeito primeiro", "Discorde sem humilhar. Não são permitidos insultos repetidos, perseguição, ameaças nem ataques por raça, etnia, religião, sexo, orientação sexual ou deficiência."], ["Protecção de menores", "Qualquer conteúdo ou contacto que explore ou sexualize menores leva à eliminação da conta e à comunicação às autoridades."], ["Sem violência nem nudez", "Não publique violência chocante, incentivo a fazer mal a si ou a outros, pornografia ou imagens íntimas sem consentimento."], ["Seja quem é", "Não se faça passar por outra pessoa, marca ou instituição."], ["Sem burlas", "São proibidos esquemas de dinheiro fácil, pedidos de códigos ou palavras-passe, produtos falsos, armas, drogas e outros artigos ilegais."], ["Sem spam", "Não repita publicações nem use contas falsas para ganhar seguidores, reações ou visualizações."], ["Vida privada", "Não divulgue morada, telefone, documentos ou conversas de outras pessoas sem autorização."], ["Denuncie", "Use «Denunciar» ou o centro de ajuda. Em caso de perigo imediato, contacte as autoridades. Se achar que uma decisão sobre si está errada, pode reclamar na aplicação."]]]}').replace('__CONTACT__',json.dumps(_ZYRA_LEGAL_CONTACT).replace('<','\\u003c'))
 HTML=HTML.replace('</body></html>',_ZYRA_LEGAL_UI+'</body></html>',1)
 
 
@@ -15617,9 +15625,97 @@ _Z140_UI = r"""
 HTML = HTML.replace('</body></html>', _Z140_UI + '</body></html>', 1)
 
 
+# ===== V5.24.02: selo com documento + selfie em directo a segurá-lo =====
+_Z150_UI = r"""
+<style id="zyra-v150">
+.z15s [hidden]{display:none!important}.z15s{text-align:left;color:#fff}.z15s p{color:#c9b8da;font-size:14px;line-height:1.5;margin:8px 0}
+.z15card{border:1px solid #5b287b;border-radius:20px;background:#130a1d;padding:14px;margin:12px 0}
+.z15card h4{display:flex;align-items:center;gap:10px;margin:0 0 6px;font-size:16px}
+.z15card h4 i{flex:0 0 28px;height:28px;border-radius:50%;display:grid;place-items:center;font-style:normal;font-size:14px;background:linear-gradient(135deg,#801bff,#e52ac4);box-shadow:0 0 10px #a52cff}
+.z15card.ok{border-color:#3ddc6a}.z15card.ok h4 i{background:#1f9e4b;box-shadow:0 0 10px #3ddc6a}
+.z15art{display:block;width:100%;max-width:300px;height:auto;margin:4px auto}
+.z15s ul{list-style:none;padding:0;margin:8px 0}.z15s li{position:relative;padding:3px 0 3px 24px;font-size:13px;color:#d9cbe6;line-height:1.4}
+.z15s li::before{content:'✓';position:absolute;left:4px;color:#3ddc6a;font-weight:800}.z15s li.no::before{content:'✕';color:#ff4d7a}
+.z15s button.z15b,#z15cam button{display:block;width:100%;border:0;border-radius:26px;padding:13px;margin:8px 0 0;color:#fff;font-weight:800;font-size:15px;background:linear-gradient(100deg,#801bff,#e52ac4);box-shadow:0 0 14px #a52cff77}
+.z15s button.ghost,#z15cam button.ghost{background:#1b1028;border:1px solid #6b2a99;box-shadow:none}
+.z15s button:disabled{opacity:.45;box-shadow:none}
+.z15s img.z15prev,.z15shots img{display:block;width:100%;max-height:46vh;object-fit:contain;border-radius:14px;background:#000;margin-top:10px}
+.z15shots b{display:block;margin:10px 0 0;font-size:13px;color:#e8a8ff}.z15shots small{color:#ffb14a}
+#z15cam{position:fixed;inset:0;z-index:9900;background:#05020a;display:flex;flex-direction:column;color:#fff;padding:10px 14px calc(14px + env(safe-area-inset-bottom));box-sizing:border-box}
+#z15cam h3{margin:4px 0;text-align:center}#z15cam p{margin:0 0 8px;text-align:center;color:#c9b8da;font-size:13px}
+#z15cam .view{position:relative;flex:1;min-height:0;border-radius:22px;overflow:hidden;background:#000;border:2px solid #8b20ff;box-shadow:0 0 20px #8b20ff88}
+#z15cam video{width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}#z15cam .view img{width:100%;height:100%;object-fit:contain}
+#z15cam .view svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+</style>
+<script id="zyra-v150-js">
+(function(){
+ const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
+ const say=t=>window.toast?.(t);
+ const ART='<svg class="z15art" viewBox="0 0 300 250" role="img" aria-label="Pessoa a segurar o documento de identidade ao lado do rosto">'
+ +'<defs><linearGradient id="z15g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#781cff"/><stop offset="1" stop-color="#f02bc4"/></linearGradient></defs>'
+ +'<rect x="3" y="3" width="294" height="244" rx="24" fill="#0b0613" stroke="url(#z15g)" stroke-width="2"/>'
+ +'<path d="M22 44V28a8 8 0 0 1 8-8h16M254 20h16a8 8 0 0 1 8 8v16M278 206v16a8 8 0 0 1-8 8h-16M46 230H30a8 8 0 0 1-8-8v-16" fill="none" stroke="#f08cff" stroke-width="4" stroke-linecap="round"/>'
+ /* corpo e cabeça */
+ +'<path d="M30 247c4-52 34-72 78-72s74 20 78 72z" fill="url(#z15g)" opacity=".85"/>'
+ +'<path d="M94 150h28v30q-14 12-28 0z" fill="#b9825f"/><ellipse cx="108" cy="106" rx="45" ry="54" fill="#c9926c"/>'
+ +'<path d="M62 103c-6-40 18-60 47-60 31 0 52 21 45 61-6-21-14-28-22-31-20 10-46 8-60 2-5 7-8 15-10 28z" fill="#2a1638"/>'
+ +'<circle cx="91" cy="108" r="5" fill="#1a0d22"/><circle cx="126" cy="108" r="5" fill="#1a0d22"/><path d="M92 131q16 13 33 0" fill="none" stroke="#1a0d22" stroke-width="4" stroke-linecap="round"/>'
+ /* braço, documento e dedos */
+ +'<path d="M164 247c8-34 28-62 42-80l24 12c-8 26-14 44-18 68z" fill="url(#z15g)"/>'
+ +'<g><rect x="168" y="100" width="108" height="72" rx="9" fill="#f4eefc" stroke="#f08cff" stroke-width="3"/><rect x="177" y="112" width="30" height="38" rx="4" fill="#c9b8da"/><circle cx="192" cy="125" r="8" fill="#6b4a86"/><path d="M180 150c1-14 23-14 24 0z" fill="#6b4a86"/>'
+ +'<path d="M216 117h48M216 129h38M216 141h45M178 161h86" stroke="#6b4a86" stroke-width="5" stroke-linecap="round"/></g>'
+ +'<g fill="#c9926c" stroke="#9d6a49" stroke-width="1.5"><rect x="203" y="165" width="13" height="25" rx="6.5"/><rect x="217" y="164" width="13" height="27" rx="6.5"/><rect x="231" y="165" width="13" height="25" rx="6.5"/></g>'
+ /* chamadas */
+ +'<text x="108" y="34" text-anchor="middle" fill="#fff" font-size="13" font-weight="700" font-family="system-ui,sans-serif">Rosto visível</text>'
+ +'<text x="222" y="80" text-anchor="middle" fill="#fff" font-size="13" font-weight="700" font-family="system-ui,sans-serif">Documento ao lado</text><path d="M222 86v9M217 91l5 5 5-5" fill="none" stroke="#f08cff" stroke-width="2.5"/></svg>';
+ const GUIDE='<svg viewBox="0 0 100 140" preserveAspectRatio="xMidYMid meet"><ellipse cx="35" cy="58" rx="23" ry="31" fill="none" stroke="#fff" stroke-width="1" stroke-dasharray="4 3"/><rect x="57" y="82" width="39" height="26" rx="3" fill="none" stroke="#f08cff" stroke-width="1.2" stroke-dasharray="4 3"/><text x="35" y="22" text-anchor="middle" fill="#fff" font-size="5">Rosto aqui</text><text x="76.5" y="114" text-anchor="middle" fill="#f08cff" font-size="5">Documento aqui</text></svg>';
+
+ // reduz a fotografia no telemóvel antes de enviar
+ const jpeg=(source,w,h)=>{const k=Math.min(1,1400/Math.max(w,h)),c=el('canvas');c.width=Math.round(w*k);c.height=Math.round(h*k);c.getContext('2d').drawImage(source,0,0,c.width,c.height);return c.toDataURL('image/jpeg',.84)};
+ const fromFile=f=>new Promise((ok,no)=>{const i=new Image(),u=URL.createObjectURL(f);i.onload=()=>{URL.revokeObjectURL(u);ok(jpeg(i,i.width,i.height))};i.onerror=()=>{URL.revokeObjectURL(u);no(new Error('Imagem inválida.'))};i.src=u});
+ const picker=(capture,done)=>{const f=el('input');f.type='file';f.accept='image/*';if(capture)f.capture=capture;f.hidden=true;f.onchange=async()=>{if(!f.files[0])return;try{done(await fromFile(f.files[0]))}catch(e){say(e.message)}f.value=''};return f};
+ const button=(to,text,fn,c)=>{const b=el('button','z15b '+(c||''),text);b.type='button';b.onclick=()=>fn(b);to.append(b);return b};
+
+ // câmara em directo com guia; se não houver permissão, abre a câmara do telemóvel
+ async function camera(done,fallback){
+  let stream;try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:1280},height:{ideal:1280}},audio:false})}catch(e){say('Não foi possível abrir a câmara aqui. Use a câmara do telemóvel.');fallback.hidden=false;return}
+  const w=el('div'),view=el('div','view'),video=el('video'),foot=el('div');w.id='z15cam';
+  video.autoplay=video.muted=video.playsInline=true;video.srcObject=stream;
+  const stop=()=>{clearInterval(watch);stream.getTracks().forEach(t=>t.stop());w.remove()};
+  const watch=setInterval(()=>{if(!w.isConnected)stop()},500);
+  const live=()=>{view.replaceChildren(video);view.insertAdjacentHTML('beforeend',GUIDE);video.play().catch(()=>{});foot.replaceChildren();
+   button(foot,'📸 Tirar a selfie',()=>{if(!video.videoWidth)return say('A câmara ainda está a abrir.');const shot=jpeg(video,video.videoWidth,video.videoHeight),img=el('img');img.src=shot;img.alt='Selfie tirada';view.replaceChildren(img);foot.replaceChildren();
+    button(foot,'Usar esta foto',()=>{stop();done(shot)});button(foot,'Repetir',live,'ghost')});
+   button(foot,'Cancelar',stop,'ghost')};
+  w.append(el('h3','','Selfie com o documento'),el('p','','Segure o documento ao lado do rosto, sem o tapar.'),view,foot);document.body.append(w);live()}
+
+ window.zyraSealForm=(to,send)=>{
+  let doc='',selfie='';const root=el('div','z15s');to.append(root);
+  root.append(el('p','','Para receber o selo precisamos de confirmar que é mesmo você. São só 2 fotografias.'));
+  const step=(n,title)=>{const c=el('div','z15card'),h=el('h4'),i=el('i','',String(n)),prev=el('img','z15prev');h.append(i,el('span','',title));prev.hidden=true;prev.alt=title;c.append(h);root.append(c);
+   return{c,prev,set:v=>{prev.src=v;prev.hidden=false;c.classList.add('ok');i.textContent='✓';ready()}}};
+  const one=step(1,'Frente do documento');one.c.append(el('p','','Bilhete de identidade, passaporte ou carta de condução. Todo o documento deve aparecer e o texto deve ler-se bem.'),one.prev);
+  const docFile=picker('',v=>{doc=v;one.set(v);b1.textContent='Trocar fotografia'});const b1=button(one.c,'🪪 Fotografar o documento',()=>docFile.click(),'ghost');one.c.append(docFile);
+  const two=step(2,'Selfie em directo a segurar o documento');two.c.insertAdjacentHTML('beforeend',ART);
+  const list=el('ul');[['Segure o documento ao lado do rosto'],['Rosto e documento inteiros e nítidos'],['Boa luz, de frente para si'],['Sem óculos escuros, boné ou máscara',1],['Sem tapar o documento com os dedos',1],['Não vale foto antiga nem foto de outra foto',1]].forEach(([t,no])=>list.append(el('li',no?'no':'',t)));two.c.append(list,two.prev);
+  const got=v=>{selfie=v;two.set(v);b2.textContent='Repetir a selfie'};
+  const selfieFile=picker('user',got),other=el('button','z15b ghost','Usar a câmara do telemóvel');other.type='button';other.hidden=true;other.onclick=()=>selfieFile.click();
+  const b2=button(two.c,'🤳 Abrir a câmara',()=>navigator.mediaDevices?.getUserMedia?camera(got,other):selfieFile.click());two.c.append(other,selfieFile);
+  root.append(el('p','','🔒 As duas fotografias servem só para a verificação e são eliminadas automaticamente depois da revisão. Receberá uma notificação em breve.'));
+  const go=button(root,'Enviar pedido',async b=>{b.disabled=true;try{await send(doc,selfie)}catch(e){b.disabled=false;say(e.message)}});
+  const ready=()=>{go.disabled=!(doc&&selfie)};ready()};
+
+ // o que o ADM vê: documento e selfie lado a lado
+ window.zyraSealPhotos=r=>{const box=el('div','z15shots');[['Documento',r.doc],['Selfie com o documento',r.selfie]].forEach(([t,src])=>{box.append(el('b','',t));if(!src)return box.append(el('small','','Pedido antigo, enviado sem selfie.'));const i=el('img');i.src=src;i.alt=t;box.append(i)});return box};
+ const css=document.createElement('style');css.textContent='.z15shots[hidden]{display:none!important}';document.head.append(css);
+})();
+</script>
+"""
+HTML = HTML.replace('</body></html>', _Z150_UI + '</body></html>', 1)
+
 if __name__ == "__main__":
     init_db()
-    print("\\nZYRA V5.24.01 iniciada!")
+    print("\\nZYRA V5.24.02 iniciada!")
     print("Base de dados:", DB_PATH)
     print(f"Servidor pronto em {HOST}:{PORT}")
     print("V5.23.98: recomendações, carrinho, verificação, ícones e comentários.")
